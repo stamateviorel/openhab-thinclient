@@ -106,3 +106,10 @@ then `sudo bash grow.sh`: Linux takes the new space while openHAB runs (tried on
   copy a PC's MAC address can get that token, so automatic login is for PCs where that is acceptable.
 - A saved Windows password is readable for openHAB's administrators and in openHAB's own database and its back-ups, like
   the password of any other add-on. Without automatic login none needs to be saved.
+
+## Licence
+
+[Eclipse Public License 2.0](LICENSE), the same as openHAB. Parts by others keep their own licence, see
+[NOTICE.txt](addon/src/main/resources/NOTICE.txt) (xterm.js, noVNC, iPXE) and
+[inter-LICENSE.txt](addon/src/main/resources/web/inter-LICENSE.txt) (the font Inter). The Linux image is made of Debian packages, each
+under its own licence.
