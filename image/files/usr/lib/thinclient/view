@@ -1,0 +1,49 @@
+#!/usr/bin/python3 -I
+"""view: this PC's screen (VNC) over standard input and output, for openHAB's page, which comes in over SSH. There is no open port:
+the screen server listens on a file of its own and stops with this program. While it runs, the session shows that somebody is watching."""
+import os, socket, subprocess, threading, time
+
+path = f"/run/thinclient/session/view.{os.getpid()}"
+server = subprocess.Popen(
+    ["/usr/bin/X0tigervnc", "-display=:0", "-SecurityTypes=None", "-rfbport=-1", "-rfbunixpath=" + path, "-AlwaysShared", "-IdleTimeout=0",
+     "-MaxDisconnectionTime=10", "-MaxProcessorUsage=40", "-AcceptSetDesktopSize=0",
+     "-SendCutText=0", "-SendPrimary=0", "-AcceptCutText=0", "-SetPrimary=0"],  # what somebody copies in Windows stays there
+    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, user="thin", group="thin", extra_groups=[], env={"HOME": "/home/thin"})
+s = socket.socket(socket.AF_UNIX)
+
+
+def end():
+    server.terminate()
+    server.wait()
+    if os.path.exists(path):
+        os.unlink(path)
+    os._exit(0)  # not waiting for the other side, which may read nothing any more
+
+
+def typed():
+    try:
+        while data := os.read(0, 65536):
+            s.sendall(data)
+    except OSError:
+        pass
+    end()  # the page is gone
+
+
+try:
+    for n in range(50):
+        try:
+            s.connect(path)
+            break
+        except OSError:
+            if server.poll() is not None or n == 49:
+                server.kill()
+                os._exit(1)  # the page says that it cannot be shared now
+            time.sleep(0.1)
+    threading.Thread(target=typed, daemon=True).start()
+    while data := s.recv(65536):
+        while data:
+            data = data[os.write(1, data):]
+except OSError:
+    pass
+finally:
+    end()

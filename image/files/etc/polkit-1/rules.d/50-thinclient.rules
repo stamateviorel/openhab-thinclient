@@ -1,0 +1,4 @@
+// the screen's user may use the card reader (eID), nobody else may
+polkit.addRule(function (action, subject) {
+    if (action.id.indexOf("org.debian.pcsc-lite.") === 0) return subject.user === "thin" ? polkit.Result.YES : polkit.Result.NO;
+});

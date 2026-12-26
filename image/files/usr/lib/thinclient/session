@@ -1,0 +1,488 @@
+#!/usr/bin/python3 -I
+"""The screen of the thin client: log in, open the Windows PC with FreeRDP, and start over when that ends."""
+import ctypes, glob, json, os, re, shlex, signal, socket, subprocess, sys, time
+
+RUN = "/run/thinclient/"
+SESSION = RUN + "session/"
+TITLE = "thinclient-rdp"
+WORDS = {
+    "wait": ("Even wachten op de instellingen van openHAB…", "En attente des réglages d'openHAB…", "Waiting for the settings from openHAB…"),
+    "user": ("Gebruiker", "Utilisateur", "User"), "password": ("Wachtwoord", "Mot de passe", "Password"),
+    "login": ("Aanmelden", "Se connecter", "Log in"), "connect": ("Verbinden", "Connecter", "Connect"),
+    "reboot": ("Herstarten", "Redémarrer", "Restart"), "off": ("Uitzetten", "Éteindre", "Shut down"),
+    "ok": ("OK", "OK", "OK"), "now": ("Nu proberen", "Réessayer", "Try now"), "other": ("Anders aanmelden", "Autre utilisateur", "Log in differently"),
+    "connecting": ("Verbinden met Windows…", "Connexion à Windows…", "Connecting to Windows…"),
+    "login-failed": ("Gebruiker of wachtwoord klopt niet.", "Utilisateur ou mot de passe incorrect.", "Wrong user or password."),
+    "locked": ("Dit Windows-account is geblokkeerd. Wacht even of vraag hulp.", "Ce compte Windows est verrouillé. Patientez ou demandez de l'aide.", "This Windows account is locked. Wait a while or ask for help."),
+    "refused": ("Windows laat dit account hier niet aanmelden.", "Windows refuse la connexion de ce compte.", "Windows does not let this account log in here."),
+    "no-answer": ("De Windows-pc antwoordt niet. Ik probeer zo opnieuw.", "Le PC Windows ne répond pas. Nouvel essai bientôt.", "The Windows PC does not answer. Trying again shortly."),
+    "replaced": ("De sessie is op een andere plaats geopend.", "La session a été ouverte ailleurs.", "The session was opened somewhere else."),
+    "ended": ("De verbinding met Windows is gesloten.", "La connexion à Windows est fermée.", "The connection to Windows is closed."),
+    "idle": ("Even niemand gezien. Meld opnieuw aan: in Windows staat alles nog open.", "Personne depuis un moment. Reconnectez-vous : tout est resté ouvert dans Windows.", "Nobody here for a while. Log in again: everything is still open in Windows."),
+    "windows": ("Windows-pc", "PC Windows", "Windows PC"),
+    "watched": ("Er kijkt iemand mee met dit scherm", "Quelqu'un regarde cet écran", "Someone is watching this screen"),
+    "no-settings": ("Kies in openHAB eerst een Windows-pc voor deze thin client.", "Choisissez d'abord un PC Windows dans openHAB.", "Choose a Windows PC for this thin client in openHAB first."),
+}
+# our name: (X keyboard, variant, Windows keyboard)
+KEYBOARDS = {"be": ("be", "", 0x813), "be-fr": ("be", "", 0x1080C), "nl": ("nl", "", 0x413), "fr": ("fr", "", 0x40C),
+             "de": ("de", "", 0x407), "gb-intl": ("gb", "intl", 0x452), "us-intl": ("us", "intl", 0x20409), "us": ("us", "", 0x409)}
+# exit codes of xfreerdp
+LOGIN_FAILED, LOCKED = {132, 134, 154, 159}, {135}
+REFUSED = {7, 9, 144, 148, 149, 151, 152, 153, 155, 156, 157, 158}
+
+settings = {}
+seen_settings = seen_request = 0
+messages = []
+watched = None  # the strip that says so while somebody looks at this screen in openHAB
+screens = 0
+target = {}  # the Windows PC that is used now: name, host, port, user
+
+
+def w(key):
+    return WORDS[key][{"fr": 1, "en": 2}.get(settings.get("language"), 0)]
+
+
+def run(*a):
+    return subprocess.run(a, capture_output=True, text=True, check=False).stdout
+
+
+def tell(state, detail=""):
+    with open(SESSION + ".state", "w") as f:
+        json.dump({"state": state, "detail": detail, "screens": screens, "windows": target.get("name", "")}, f)
+    os.replace(SESSION + ".state", SESSION + "state")
+    print("state:", state, detail, flush=True)
+
+
+def power(what):
+    """The agent does it. Comes back when the PC has slept, or when nothing came of it."""
+    with open(SESSION + "power", "w") as f:
+        f.write(what)
+    until, slept = time.monotonic() + 30, rest.gone()
+    while time.monotonic() < until and rest.gone() - slept < 1:
+        time.sleep(0.5)
+
+
+def load():
+    """Reads the settings again when openHAB changed them; keyboard and screen timeout apply at once."""
+    global settings, seen_settings
+    try:
+        at = os.stat(RUN + "settings.json").st_mtime_ns
+        if at == seen_settings:
+            return
+        with open(RUN + "settings.json") as f:
+            settings = json.load(f)
+        seen_settings = at
+    except (OSError, ValueError):
+        return
+    x, variant, _ = KEYBOARDS.get(settings.get("keyboard"), KEYBOARDS["be"])
+    run("setxkbmap", "-layout", x, "-variant", variant)
+    run("xset", "s", "off")
+    run("xset", "+dpms", "dpms", "0", "0", "0")  # never by itself: rest() switches the screens off
+
+
+class Untouched(ctypes.Structure):  # XScreenSaverInfo
+    _fields_ = [("window", ctypes.c_ulong), ("state", ctypes.c_int), ("kind", ctypes.c_int), ("til", ctypes.c_ulong), ("idle", ctypes.c_ulong), ("mask", ctypes.c_ulong)]
+
+
+class Rest:
+    """Nobody there: all screens off, a new login (unless the PC logs in by itself), and later the PC sleeps."""
+    def __init__(self):
+        x, self.xss = ctypes.CDLL("libX11.so.6"), ctypes.CDLL("libXss.so.1")
+        x.XOpenDisplay.restype, x.XDefaultRootWindow.restype, x.XDefaultRootWindow.argtypes = ctypes.c_void_p, ctypes.c_ulong, [ctypes.c_void_p]
+        self.xss.XScreenSaverQueryInfo.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(Untouched)]
+        self.display, self.info = x.XOpenDisplay(None), Untouched()
+        self.root = x.XDefaultRootWindow(self.display)
+        self.since = self.checked = self.woke = time.monotonic()
+        self.dark, self.lit, self.slept, self.traffic = False, -60, self.gone(), 0
+
+    def gone(self):
+        """Seconds the PC has slept since its start."""
+        return time.clock_gettime(time.CLOCK_BOOTTIME) - time.monotonic()
+
+    def busy(self):
+        """A call, or a USB stick being read or written, may take long without anyone touching the PC."""
+        call = any("RUNNING" in one(p) for p in glob.glob("/proc/asound/card*/pcm*c/sub*/status"))
+        before, self.traffic = self.traffic, sum(int(f[5]) + int(f[9]) for f in map(str.split, one("/proc/diskstats").splitlines()) if f[2].startswith("sd"))
+        return call or self.traffic - before > 200
+
+    def light(self):
+        """Screens on, and the time counts from now."""
+        self.since = time.monotonic()
+        run("xset", "dpms", "force", "on")
+        if self.dark:
+            self.dark, self.lit = False, self.since
+            arrange()  # a screen may have been unplugged, switched on or lost its picture meanwhile
+
+    def __call__(self):
+        """For every loop that waits. True once, when the screens go off."""
+        now = time.monotonic()
+        if now - self.checked < 0.5:
+            return False
+        self.checked = now
+        if self.gone() - self.slept > 1:
+            self.slept, self.woke = self.gone(), now
+            print("awake", flush=True)
+            self.light()
+            return False
+        if self.busy():
+            self.since = now
+        self.xss.XScreenSaverQueryInfo(self.display, self.root, self.info)
+        idle, off, sleep = min(self.info.idle / 1000, now - self.since), settings.get("screenOffMinutes", 5) * 60, settings.get("sleepMinutes", 30) * 60
+        if self.dark and idle < 2:
+            self.light()
+        elif off and idle >= off and not self.dark:
+            print("nobody there: screens off", flush=True)
+            self.dark = True
+            run("xset", "dpms", "force", "off")
+            return True
+        elif sleep and idle >= sleep:
+            print("nobody there: sleep", flush=True)
+            power(f"suspend {now}")
+            self.since = time.monotonic()  # did not work: again after the same time
+        return False
+
+
+def one(path):
+    try:
+        with open(path) as f:
+            return f.read()
+    except OSError:
+        return ""
+
+
+def watchers():
+    """Is somebody looking at this screen? Whoever sits here sees it, also over Windows."""
+    global watched
+    on = any(os.path.exists("/proc/" + f.rsplit(".", 1)[1]) for f in glob.glob(SESSION + "view.*"))
+    if on and (not watched or watched.poll() is not None):
+        watched = dialog(text=w("watched"), message=True, strip=True)
+        messages.append(watched)
+    elif watched and not on:
+        watched.terminate()
+        watched.wait()
+        watched = None
+
+
+def request():
+    """What openHAB asked since the last time; messages are shown right here."""
+    global seen_request
+    watchers()
+    messages[:] = [m for m in messages if m.poll() is None]
+    try:
+        with open(RUN + "ask/request") as f:
+            at, verb, *more = f.read().split()
+    except (OSError, ValueError):
+        return ""
+    if at == (seen_request or one(SESSION + "seen")):
+        return ""
+    seen_request = at
+    with open(SESSION + "seen", "w") as f:
+        f.write(at)  # first this: a request that goes wrong must not come back at every new start of the screen
+    if verb == "message" and more:
+        text = bytes.fromhex(more[0]).decode(errors="replace")
+        rest.light()  # a message on a dark screen helps nobody
+        messages.append(dialog((w("ok"), 0), text=text, message=True))
+        return ""
+    return verb
+
+
+def connected_outputs():
+    out, name = {}, None
+    for line in run("xrandr", "--query").splitlines():
+        m = re.match(r"(\S+) (connected|disconnected)", line)
+        if m:
+            name = m[1]
+            out[name] = [] if m[2] == "connected" else None
+        elif name and out[name] is not None and (m := re.match(r"\s+(\d+x\d+)\s", line)):
+            out[name].append(m[1])
+    return out
+
+
+def arrange():
+    """All screens next to each other, in the order of their connectors; the first one is the main screen."""
+    global screens
+    while True:
+        all_ = connected_outputs()
+        # a screen that was off needs a few seconds before it is there again
+        if sum(map(bool, all_.values())) >= screens or time.monotonic() - rest.lit > 5:
+            break
+        time.sleep(0.5)
+    on = sorted((n for n, modes in all_.items() if modes), key=lambda n: [int(p) if p.isdigit() else p for p in re.split(r"(\d+)", n)])
+    use = on[:1] if settings.get("screens") == "first" else on
+    cmd, before = ["xrandr"], None
+    for n in use:
+        want = settings.get("resolution", "")
+        cmd += ["--output", n] + (["--mode", want] if want in all_[n] else ["--auto"]) + (["--right-of", before] if before else ["--primary", "--pos", "0x0"])
+        before = n
+    for n in all_:
+        if n not in use:
+            cmd += ["--output", n, "--off"]
+    if use:
+        run(*cmd)
+    screens = len(use)
+    run("xsetroot", "-solid", "#20262c", "-cursor_name", "left_ptr")
+    return use
+
+
+def dialog(*buttons, **what):
+    return subprocess.Popen(["/usr/lib/thinclient/window", json.dumps({"buttons": buttons, **what})], stdout=subprocess.PIPE, text=True)
+
+
+def ask(p, end_on=("reconnect",), until_light=False):
+    """Waits for a dialog; returns (button, text). A request from openHAB, new settings or (if asked) somebody who comes back closes it."""
+    known = seen_settings
+    while p.poll() is None:
+        load()
+        verb = request()
+        rest()
+        if until_light and not rest.dark:
+            verb = "back"
+        if verb in (*end_on, "back") or seen_settings != known:
+            p.terminate()
+            p.wait()
+            return ("asked" if verb else "changed"), ""
+        time.sleep(0.2)
+    code, text = p.returncode, p.stdout.read()
+    if code == 3:
+        power("reboot")
+    if code == 4:
+        power("poweroff")
+    return code, text
+
+
+# always after the main button: Enter presses the first one, and that must never switch the PC off
+POWER = lambda: ((w("reboot"), 3), (w("off"), 4))
+
+
+def head(problem):
+    return {"title": settings.get("label", ""), "problem": w(problem) if problem else "", "language": settings.get("language", "nl")}
+
+
+def choices():
+    """The Windows PCs someone may choose here; the PC's own one comes first."""
+    own = {"own": True, "name": "", "host": settings.get("rdpHost", ""), "port": int(settings.get("rdpPort", 3389)), "user": settings.get("user", ""), "domain": settings.get("domain", "")}
+    all_ = [own]
+    for p in settings.get("windows", []):
+        if (p["host"].lower(), p["port"]) == (own["host"].lower(), own["port"]):
+            own["name"] = p["name"]
+        else:
+            all_.append(p)
+    own["name"] = own["name"] or own["host"]
+    return all_
+
+
+def log_in(problem):
+    """Asks which Windows PC, user and password; sets target."""
+    global target
+    pcs = choices()
+    # the same person tries again or comes back; otherwise it may be someone else: the PC's own Windows PC and user
+    now = next((i for i, p in enumerate(pcs) if (p["host"], p["port"]) == (target.get("host"), target.get("port"))), 0) if problem in ("idle", "login-failed", "locked", "refused") else 0
+    if now or problem and target.get("own"):
+        pcs[now] = {**pcs[now], "user": target.get("typed") or pcs[now]["user"]}
+    target = {}
+    tell("login", problem)
+    h = head(problem)
+    if problem == "idle":
+        h.update(problem="", text=w("idle"))
+    b, text = ask(dialog((w("login"), 0), *POWER(), **h, user=pcs[now]["user"], words=[w("user"), w("password"), w("windows")],
+                         choices=[[p["name"], p["user"]] for p in pcs] if len(pcs) > 1 else [], chosen=now))
+    f = text.split("\n")
+    if b != 0 or len(f) < 3 or not f[0].strip() or not f[1]:
+        return None
+    target = {**pcs[int(f[2])], "typed": f[0].strip()}
+    return f[0].strip(), f[1]
+
+
+def over_windows():
+    """Puts messages above the full-screen Windows window, which would hide them as long as it has the keyboard."""
+    ids = lambda text: re.findall(r"0x[0-9a-f]+", text)
+    rdp = ids(run("xwininfo", "-name", TITLE))[:1]
+    others = [i for i in ids(run("xprop", "-root", "_NET_CLIENT_LIST")) if i not in rdp]
+    if rdp and len(others) >= len(messages):
+        run("/usr/lib/thinclient/ontop", *rdp, *others)  # apart: an X error ends the program that caused it
+        return True
+    return False
+
+
+def reachable(host, port):
+    while True:
+        try:
+            socket.create_connection((host, port), 4).close()
+            return True
+        except OSError:
+            if time.monotonic() - rest.woke > 12:
+                return False
+            time.sleep(0.5)  # just awake: the network needs a moment
+
+
+def sound_ready():
+    """FreeRDP refuses the whole connection when the sound service does not answer, so ask first."""
+    for _ in range(8):
+        try:
+            with socket.socket(socket.AF_UNIX) as c:
+                c.connect(os.environ.get("XDG_RUNTIME_DIR", "/run/user/1000") + "/pulse/native")
+            return True
+        except OSError:
+            time.sleep(0.5)
+    print("no sound service: connecting without sound", flush=True)
+    return False
+
+
+def arguments(user, password, count, plain):
+    """plain: without sound, microphone, camera, USB and card reader, after one of those stopped the connection."""
+    s = settings if not plain else {**settings, "sound": False, "microphone": False, "camera": False, "usbDrives": False, "cardReader": False}
+    kbd = KEYBOARDS.get(s.get("keyboard"), KEYBOARDS["be"])[2]
+    host = target["host"] + ":" + str(target["port"])
+    # Windows' own login (NLA) proves both sides, so its self-made certificate says nothing extra
+    a = ["/v:" + host, "/u:" + user, "/p:" + password, "/t:" + TITLE, "/cert:ignore", "/sec:nla", "/f", "-grab-mouse",  # it would take the clicks on a message too
+         f"/kbd:layout:0x{kbd:08x}",
+         "/gfx:AVC444", "/network:lan", "-toggle-fullscreen", "/log-level:WARN",
+         # only for a hiccup in the network: it waits 15 s between tries with a frozen picture; after that main() tries on and says so
+         "+auto-reconnect", "/auto-reconnect-max-retries:2"]
+    if target.get("domain"):
+        a.append("/d:" + target["domain"])
+    if count > 1:
+        a.append("/multimon")
+    sound = (s.get("sound") or s.get("microphone")) and sound_ready()
+    a.append("/sound:sys:pulse" if s.get("sound") and sound else "/audio-mode:2")
+    if s.get("microphone") and sound:
+        a.append("/microphone:sys:pulse")
+    if s.get("camera"):
+        a.append("/dvc:rdpecam")
+    if s.get("usbDrives"):
+        a.append("/drive:hotplug,*")
+    if s.get("cardReader"):
+        a.append("/smartcard")
+    a.append("+clipboard" if s.get("clipboard") else "-clipboard")
+    try:
+        a += shlex.split(s.get("extraOptions", ""))
+    except ValueError:
+        pass
+    return a
+
+
+def windows(user, password, plain=False):
+    """One connection. Returns what happened: '' (ended by the user or Windows), 'asked', or a problem."""
+    global target
+    if target.get("own"):
+        target = choices()[0]  # what openHAB changed counts for a new connection
+    use = arrange()
+    tell("connecting")
+    note = dialog(**head(""), text=w("connecting"), busy=True)
+    if not reachable(target["host"], target["port"]):
+        note.terminate()
+        return "no-answer"
+    r, wr = os.pipe()
+    p = subprocess.Popen(["xfreerdp3", f"/args-from:fd:{r}"], pass_fds=[r], stdin=subprocess.DEVNULL)  # not visible in the process list
+    os.close(r)
+    with os.fdopen(wr, "w") as f:
+        f.write("\n".join(arguments(user, password, len(use), plain)) + "\n")
+    up, asked, odd, lifted = False, "", 0, []
+    while p.poll() is None:
+        load()
+        verb = request()
+        if verb in ("reconnect", "disconnect"):
+            asked = verb
+            p.terminate()
+        if rest() and settings.get("loginAfterScreenOff", True):
+            asked = "idle"
+            p.terminate()
+        if not up and run("xwininfo", "-name", TITLE):
+            up = True
+            note.terminate()
+            note.wait()
+            tell("connected")
+        elif up:
+            if messages and lifted != messages and over_windows():
+                lifted = messages[:]
+            # a screen that was switched on later joins; one that only sleeps changes nothing
+            now = [n for n, m in connected_outputs().items() if m] if int(time.monotonic()) % 5 == 0 and not rest.dark else None
+            if now is not None:
+                odd = odd + 1 if settings.get("screens") != "first" and len(now) > len(use) else 0
+                if odd > 6:
+                    asked = "reconnect"
+                    p.terminate()
+        time.sleep(0.3)
+    if note.poll() is None:
+        note.terminate()
+    note.wait()
+    print("xfreerdp ended with", p.returncode, flush=True)
+    c = p.returncode
+    if asked:
+        return {"reconnect": "asked", "idle": "idle"}.get(asked, "ended")
+    if c in LOGIN_FAILED:
+        return "login-failed"
+    if c in LOCKED:
+        return "locked"
+    if c in REFUSED:
+        return "refused"
+    if c == 5:
+        return "replaced"
+    if c == 138 and not plain:
+        print("a device stopped the connection: again without sound, microphone, camera, USB and card reader", flush=True)
+        return windows(user, password, True)
+    return "ended" if up and c < 128 or 0 <= c < 16 else "no-answer"
+
+
+def main():
+    global rest, target
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    rest = Rest()
+    subprocess.Popen(["openbox", "--config-file", "/etc/xdg/openbox/thinclient.xml"])
+    arrange()
+    load()
+    if not settings:
+        p = dialog(text=w("wait"), busy=True)
+        while not settings:
+            time.sleep(0.3)
+            load()
+        p.terminate()
+        p.wait()
+    arrange()
+    run("sh", "-c", "wpctl set-volume @DEFAULT_AUDIO_SINK@ 1.0; wpctl set-volume @DEFAULT_AUDIO_SOURCE@ 1.0")  # Windows sets the volume
+    request()
+    typed, problem, wait, refused = None, "", False, None
+    while True:
+        load()
+        if not settings.get("rdpHost"):
+            tell("ready", "no-settings")
+            ask(dialog(("", 0), *POWER(), **head("no-settings")))
+            continue
+        auto = (settings.get("user"), settings.get("password")) if settings.get("autoLogin") and settings.get("user") and settings.get("password") else None
+        if rest.dark and typed and settings.get("loginAfterScreenOff", True):
+            typed, problem = None, problem if problem in ("login-failed", "locked", "refused") else "idle"
+        # A refused password is never tried again by itself: that would lock the Windows account. One changed in openHAB is new.
+        login = typed or (auto if problem not in ("login-failed", "locked", "refused") or auto != refused else None)
+        if login and rest.dark:  # nobody there: connect when somebody comes back
+            tell("ready")
+            ask(dialog((w("connect"), 0), *POWER(), **head("")), until_light=True)
+            wait = False
+            continue
+        if wait and login:
+            tell("ready", problem if problem == "no-answer" else "")
+            again = problem == "no-answer"
+            b, _ = ask(dialog((w("now" if again else "connect"), 0), (w("other"), 5), *POWER(), **head(problem), seconds=10 if again else 0))
+            if b == 5:
+                login, problem = None, ""
+        if not login:
+            typed = login = log_in(problem)
+            if not login:
+                if not auto or auto == refused:
+                    wait = False  # if openHAB lets it log in by itself from now on: without another question
+                continue
+        elif not typed:
+            target = choices()[0]
+        was = login
+        problem = windows(*login)
+        wait = problem != "asked"
+        if problem in ("login-failed", "locked", "refused"):
+            typed, refused = None, auto
+        elif problem in ("ended", "replaced", "idle") and not (auto and was == auto):
+            typed, wait = None, False  # someone else may sit down: ask again
+        elif problem == "idle":
+            wait = False
+        elif problem == "asked":
+            problem = ""
+
+
+main()

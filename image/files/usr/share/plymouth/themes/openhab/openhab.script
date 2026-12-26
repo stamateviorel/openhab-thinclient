@@ -1,0 +1,15 @@
+// The openHAB logo in the middle, breathing slowly so you see that it works. The same background as the screen that follows.
+Window.SetBackgroundTopColor(0.125, 0.149, 0.173);
+Window.SetBackgroundBottomColor(0.125, 0.149, 0.173);
+picture = Image("logo.png");
+for (i = 0; Window.GetWidth(i) > 0; i++) {
+  logo[i] = Sprite(picture);
+  logo[i].SetX(Window.GetX(i) + Window.GetWidth(i) / 2 - picture.GetWidth() / 2);
+  logo[i].SetY(Window.GetY(i) + Window.GetHeight(i) / 2 - picture.GetHeight() / 2);
+}
+step = 0;
+fun refresh() {
+  step++;
+  for (i = 0; logo[i]; i++) logo[i].SetOpacity(0.8 + 0.2 * Math.Cos(step / 25));
+}
+Plymouth.SetRefreshFunction(refresh);

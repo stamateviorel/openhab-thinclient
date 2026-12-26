@@ -1,0 +1,2 @@
+# A USB stick appears in Windows; disks inside the PC never do.
+ACTION=="add", SUBSYSTEM=="block", ENV{ID_BUS}=="usb", ENV{ID_FS_USAGE}=="filesystem", TAG+="systemd", ENV{SYSTEMD_WANTS}+="thinclient-usb@%k.service"

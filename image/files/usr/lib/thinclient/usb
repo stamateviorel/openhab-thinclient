@@ -1,0 +1,15 @@
+#!/bin/bash
+# add|remove sdX1: mounts a USB stick where FreeRDP looks for it.
+dev=/dev/$2 note=/run/thinclient/usb-$2
+if [ "$1" = add ]; then
+  label=$(blkid -o value -s LABEL "$dev" | tr -cd 'A-Za-z0-9_-' | cut -c1-30); label=${label:-USB-$2}
+  [ -e "/media/$label" ] && label="$label-$2"
+  mkdir -p "/media/$label"
+  own="uid=$(id -u thin),gid=$(id -g thin)"
+  mount -o "nosuid,nodev,noexec,flush,$own" "$dev" "/media/$label" 2>/dev/null ||
+    mount -o "nosuid,nodev,noexec,$own" "$dev" "/media/$label" 2>/dev/null ||
+    mount -o nosuid,nodev,noexec,sync "$dev" "/media/$label" || { rmdir "/media/$label"; exit 1; }
+  echo "/media/$label" > "$note"
+elif [ -f "$note" ]; then
+  dir=$(cat "$note"); umount -l "$dir"; rmdir "$dir"; : > "$note"
+fi

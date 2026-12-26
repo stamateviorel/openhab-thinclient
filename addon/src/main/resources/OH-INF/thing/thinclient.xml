@@ -1,0 +1,312 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<thing:thing-descriptions bindingId="thinclient" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+	xmlns:thing="https://openhab.org/schemas/thing-description/v1.0.0"
+	xsi:schemaLocation="https://openhab.org/schemas/thing-description/v1.0.0 https://openhab.org/schemas/thing-description-1.0.0.xsd">
+
+	<bridge-type id="server">
+		<label>Thin Client Server</label>
+		<description>PXE</description>
+		<semantic-equipment-tag>NetworkAppliance</semantic-equipment-tag>
+		<channels>
+			<channel id="online-count" typeId="online-count"/>
+			<channel id="connected-count" typeId="connected-count"/>
+			<channel id="event" typeId="server-event"/>
+		</channels>
+		<config-description>
+			<parameter name="officeAddress" type="text" required="true">
+				<label>officeAddress</label>
+			</parameter>
+			<parameter name="answerUnknown" type="boolean">
+				<label>answerUnknown</label>
+				<default>true</default>
+			</parameter>
+			<parameter name="unknownWait" type="integer" min="0">
+				<label>unknownWait</label>
+				<default>60</default>
+			</parameter>
+			<parameter name="leaveAlone" type="text">
+				<label>leaveAlone</label>
+			</parameter>
+			<parameter name="windowsPcs" type="text">
+				<label>windowsPcs</label>
+			</parameter>
+			<parameter name="httpPort" type="integer" min="0">
+				<label>httpPort</label>
+				<default>8080</default>
+				<advanced>true</advanced>
+			</parameter>
+			<parameter name="dhcpPort" type="integer" min="0">
+				<label>dhcpPort</label>
+				<default>67</default>
+				<advanced>true</advanced>
+			</parameter>
+			<parameter name="dhcpClientPort" type="integer" min="0">
+				<label>dhcpClientPort</label>
+				<default>68</default>
+				<advanced>true</advanced>
+			</parameter>
+			<parameter name="pxePort" type="integer" min="0">
+				<label>pxePort</label>
+				<default>4011</default>
+				<advanced>true</advanced>
+			</parameter>
+			<parameter name="tftpPort" type="integer" min="0">
+				<label>tftpPort</label>
+				<default>69</default>
+				<advanced>true</advanced>
+			</parameter>
+		</config-description>
+	</bridge-type>
+
+	<thing-type id="client">
+		<supported-bridge-type-refs>
+			<bridge-type-ref id="server"/>
+		</supported-bridge-type-refs>
+		<label>Thin Client</label>
+		<description>RDP</description>
+		<channels>
+			<channel id="power" typeId="power"/>
+			<channel id="state" typeId="state"/>
+			<channel id="connected" typeId="connected"/>
+			<channel id="command" typeId="command"/>
+			<channel id="message" typeId="message"/>
+			<channel id="started" typeId="started"/>
+			<channel id="load" typeId="load"/>
+			<channel id="memory" typeId="memory"/>
+			<channel id="temperature" typeId="temperature"/>
+			<channel id="event" typeId="client-event"/>
+		</channels>
+		<representation-property>mac</representation-property>
+		<config-description>
+			<parameter-group name="pc">
+				<label>pc</label>
+			</parameter-group>
+			<parameter-group name="windows">
+				<label>windows</label>
+			</parameter-group>
+			<parameter-group name="screen">
+				<label>screen</label>
+			</parameter-group>
+			<parameter-group name="devices">
+				<label>devices</label>
+			</parameter-group>
+			<parameter name="mac" type="text" required="true" groupName="pc">
+				<context>mac-address</context>
+				<label>mac</label>
+			</parameter>
+			<parameter name="rdpHost" type="text" required="true" groupName="windows">
+				<context>network-address</context>
+				<label>rdpHost</label>
+			</parameter>
+			<parameter name="rdpPort" type="integer" groupName="windows" min="0">
+				<label>rdpPort</label>
+				<default>3389</default>
+				<advanced>true</advanced>
+			</parameter>
+			<parameter name="domain" type="text" groupName="windows">
+				<label>domain</label>
+				<advanced>true</advanced>
+			</parameter>
+			<parameter name="user" type="text" groupName="windows">
+				<label>user</label>
+			</parameter>
+			<parameter name="password" type="text" groupName="windows">
+				<context>password</context>
+				<label>password</label>
+			</parameter>
+			<parameter name="autoLogin" type="boolean" groupName="windows">
+				<label>autoLogin</label>
+				<default>false</default>
+			</parameter>
+			<parameter name="chooseWindows" type="boolean" groupName="windows">
+				<label>chooseWindows</label>
+				<default>true</default>
+			</parameter>
+			<parameter name="screens" type="text" groupName="screen">
+				<label>screens</label>
+				<default>all</default>
+				<options>
+					<option value="all">all</option>
+					<option value="first">first</option>
+				</options>
+				<limitToOptions>true</limitToOptions>
+			</parameter>
+			<parameter name="resolution" type="text" groupName="screen">
+				<label>resolution</label>
+				<advanced>true</advanced>
+			</parameter>
+			<parameter name="screenOffMinutes" type="integer" groupName="screen" min="0">
+				<label>screenOffMinutes</label>
+				<default>5</default>
+			</parameter>
+			<parameter name="loginAfterScreenOff" type="boolean" groupName="screen">
+				<label>loginAfterScreenOff</label>
+				<default>true</default>
+			</parameter>
+			<parameter name="sleepMinutes" type="integer" groupName="screen" min="0">
+				<label>sleepMinutes</label>
+				<default>30</default>
+			</parameter>
+			<parameter name="keyboard" type="text" groupName="screen">
+				<label>keyboard</label>
+				<default>be</default>
+				<options>
+					<option value="be">be</option>
+					<option value="be-fr">be-fr</option>
+					<option value="nl">nl</option>
+					<option value="fr">fr</option>
+					<option value="de">de</option>
+					<option value="gb-intl">gb-intl</option>
+					<option value="us-intl">us-intl</option>
+					<option value="us">us</option>
+				</options>
+				<limitToOptions>true</limitToOptions>
+			</parameter>
+			<parameter name="language" type="text" groupName="screen">
+				<label>language</label>
+				<default>nl</default>
+				<options>
+					<option value="nl">nl</option>
+					<option value="fr">fr</option>
+					<option value="en">en</option>
+				</options>
+				<limitToOptions>true</limitToOptions>
+			</parameter>
+			<parameter name="sound" type="boolean" groupName="devices">
+				<label>sound</label>
+				<default>true</default>
+			</parameter>
+			<parameter name="microphone" type="boolean" groupName="devices">
+				<label>microphone</label>
+				<default>true</default>
+			</parameter>
+			<parameter name="camera" type="boolean" groupName="devices">
+				<label>camera</label>
+				<default>true</default>
+			</parameter>
+			<parameter name="usbDrives" type="boolean" groupName="devices">
+				<label>usbDrives</label>
+				<default>true</default>
+			</parameter>
+			<parameter name="cardReader" type="boolean" groupName="devices">
+				<label>cardReader</label>
+				<default>true</default>
+			</parameter>
+			<parameter name="clipboard" type="boolean" groupName="devices">
+				<label>clipboard</label>
+				<default>true</default>
+			</parameter>
+			<parameter name="extraOptions" type="text" groupName="devices">
+				<label>extraOptions</label>
+				<advanced>true</advanced>
+			</parameter>
+		</config-description>
+	</thing-type>
+
+	<channel-type id="online-count">
+		<item-type>Number</item-type>
+		<label>online-count</label>
+		<category>screen</category>
+		<state readOnly="true" pattern="%d"/>
+	</channel-type>
+	<channel-type id="connected-count">
+		<item-type>Number</item-type>
+		<label>connected-count</label>
+		<category>network</category>
+		<state readOnly="true" pattern="%d"/>
+	</channel-type>
+	<channel-type id="power">
+		<item-type>Switch</item-type>
+		<label>power</label>
+		<category>switch</category>
+		<autoUpdatePolicy>veto</autoUpdatePolicy>
+	</channel-type>
+	<channel-type id="state">
+		<item-type>String</item-type>
+		<label>state</label>
+		<category>screen</category>
+		<state readOnly="true">
+			<options>
+				<option value="off">off</option>
+				<option value="asleep">asleep</option>
+				<option value="starting">starting</option>
+				<option value="ready">ready</option>
+				<option value="login">login</option>
+				<option value="connecting">connecting</option>
+				<option value="connected">connected</option>
+				<option value="error">error</option>
+			</options>
+		</state>
+	</channel-type>
+	<channel-type id="connected">
+		<item-type>Switch</item-type>
+		<label>connected</label>
+		<category>network</category>
+		<state readOnly="true"/>
+	</channel-type>
+	<channel-type id="command">
+		<item-type>String</item-type>
+		<label>command</label>
+		<command>
+			<options>
+				<option value="RECONNECT">RECONNECT</option>
+				<option value="DISCONNECT">DISCONNECT</option>
+				<option value="REBOOT">REBOOT</option>
+				<option value="SHUTDOWN">SHUTDOWN</option>
+				<option value="WAKE">WAKE</option>
+			</options>
+		</command>
+	</channel-type>
+	<channel-type id="message">
+		<item-type>String</item-type>
+		<label>message</label>
+		<category>text</category>
+	</channel-type>
+	<channel-type id="started" advanced="true">
+		<item-type>DateTime</item-type>
+		<label>started</label>
+		<category>time</category>
+		<state readOnly="true"/>
+	</channel-type>
+	<channel-type id="load" advanced="true">
+		<item-type>Number:Dimensionless</item-type>
+		<label>load</label>
+		<state readOnly="true" pattern="%d %%"/>
+	</channel-type>
+	<channel-type id="memory" advanced="true">
+		<item-type>Number:Dimensionless</item-type>
+		<label>memory</label>
+		<state readOnly="true" pattern="%d %%"/>
+	</channel-type>
+	<channel-type id="temperature" advanced="true">
+		<item-type>Number:Temperature</item-type>
+		<label>temperature</label>
+		<category>temperature</category>
+		<state readOnly="true" pattern="%d %unit%"/>
+	</channel-type>
+	<channel-type id="client-event">
+		<kind>trigger</kind>
+		<label>client-event</label>
+		<event>
+			<options>
+				<option value="STARTING">STARTING</option>
+				<option value="STARTED">STARTED</option>
+				<option value="CONNECTED">CONNECTED</option>
+				<option value="DISCONNECTED">DISCONNECTED</option>
+				<option value="LOGIN_FAILED">LOGIN_FAILED</option>
+				<option value="OFF">OFF</option>
+				<option value="ASLEEP">ASLEEP</option>
+				<option value="AWAKE">AWAKE</option>
+			</options>
+		</event>
+	</channel-type>
+	<channel-type id="server-event">
+		<kind>trigger</kind>
+		<label>server-event</label>
+		<event>
+			<options>
+				<option value="NEW_PC">NEW_PC</option>
+			</options>
+		</event>
+	</channel-type>
+</thing:thing-descriptions>

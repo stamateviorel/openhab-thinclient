@@ -1,0 +1,163 @@
+#!/usr/bin/python3 -I
+"""Fetches this PC's settings from openHAB, applies what needs root, and reports every 15 seconds."""
+import glob, json, os, pwd, re, signal, socket, subprocess, sys, time, urllib.request
+
+RUN = "/run/thinclient/"
+SESSION = RUN + "session/"  # the screen's own folder: read here, never written by root
+EVERY = 15
+
+
+def one(path, default=""):
+    try:
+        with open(path) as f:
+            return f.read(65536).strip()
+    except (OSError, UnicodeDecodeError):
+        return default
+
+
+BOOT = dict(p.split("=", 1) for p in one("/proc/cmdline").split() if "=" in p)
+SERVER, MAC, TOKEN = (BOOT.get("nn." + k, "") for k in ("server", "mac", "token"))
+
+
+def call(path, body=None):
+    q = urllib.request.Request(SERVER + path + "?mac=" + MAC.replace(":", "-"),
+                               data=None if body is None else json.dumps(body).encode(),
+                               headers={"X-Start-Token": TOKEN, "Content-Type": "application/json"})
+    with urllib.request.urlopen(q, timeout=8) as r:
+        a = json.loads(r.read())
+    right_time(a.pop("now", 0) / 1000)
+    return a
+
+
+def right_time(now):
+    """openHAB's clock is ours too: the PC's own may be wrong, for instance with an empty battery."""
+    if now > 1.7e9 and abs(now - time.time()) > 2:
+        try:
+            time.clock_settime(time.CLOCK_REALTIME, now)
+            print("clock set", flush=True)
+        except OSError as e:
+            print("clock not set:", e, flush=True)
+
+
+def put(name, text, mode, group=False):
+    tmp = RUN + "." + name + ".tmp"
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode), "w") as f:
+        f.write(text)
+    if group:
+        os.chown(tmp, 0, pwd.getpwnam("thin").pw_gid)
+    os.chmod(tmp, mode)
+    os.replace(tmp, RUN + name)
+
+
+def apply(s):
+    key = s.pop("sshKey", "")
+    if re.fullmatch(r"[a-z0-9-]+ [A-Za-z0-9+/=]+( [ -~]*)?", key):
+        put("authorized_keys", key + "\n", 0o600)
+    name = s.get("name", "")
+    if re.fullmatch(r"[a-z0-9-]{1,40}", name) and name != socket.gethostname():
+        socket.sethostname(name)
+        with open("/etc/hosts", "w") as f:
+            f.write(f"127.0.0.1 localhost\n127.0.1.1 {name}\n")
+    put("settings.json", json.dumps(s), 0o640, group=True)
+
+
+class Cpu:
+    def __init__(self):
+        self.idle = self.total = 0
+
+    def load(self):
+        v = [int(x) for x in one("/proc/stat").splitlines()[0].split()[1:9]]
+        idle, total = v[3] + v[4], sum(v)
+        d = total - self.total
+        r = 0 if d <= 0 else 100 * (1 - (idle - self.idle) / d)
+        self.idle, self.total = idle, total
+        return round(r)
+
+
+def memory():
+    m = dict(re.findall(r"^(\w+):\s+(\d+)", one("/proc/meminfo"), re.M))
+    return round(100 * (1 - int(m["MemAvailable"]) / int(m["MemTotal"])))
+
+
+def temperature():
+    best = 0
+    for h in glob.glob("/sys/class/hwmon/hwmon*"):
+        if one(h + "/name") in ("coretemp", "k10temp"):
+            best = max([best] + [int(one(t, "0") or 0) / 1000 for t in glob.glob(h + "/temp*_input")])
+    return round(best)
+
+
+def state():
+    try:
+        s = json.loads(one(SESSION + "state"))
+        return {k: str(s.get(k, ""))[:100] for k in ("state", "detail", "screens", "windows")}
+    except (ValueError, AttributeError):
+        return {"state": "ready", "detail": "", "screens": "", "windows": ""}
+
+
+def gone():
+    """Seconds the PC has slept since its start."""
+    return time.clock_gettime(time.CLOCK_BOOTTIME) - time.monotonic()
+
+
+def main():
+    fixed = {"hostKey": " ".join(one(RUN + "ssh_host_ecdsa_key.pub").split()[:2]),
+             "image": one("/etc/thinclient-version"),
+             "model": (one("/sys/class/dmi/id/sys_vendor") + " " + one("/sys/class/dmi/id/product_name")).strip()}
+    cpu, have, last, sent, fails, asked = Cpu(), None, None, 0.0, 0, False
+    slept = one(SESSION + "power")  # an old request: not again when only the agent starts again
+
+    def stop(*_):
+        # openHAB shows "off" at once instead of after a silence
+        try:
+            call("/report", {**fixed, "state": "off"})
+        except (OSError, ValueError):
+            pass
+        os._exit(0)
+
+    def fetch(*_):
+        nonlocal have
+        have = None
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGUSR1, fetch)  # nn-thin reconnect: fetch the settings now, not at the next report
+    put("agent.pid", str(os.getpid()), 0o644)
+    while True:
+        power = one(SESSION + "power")
+        if power in ("reboot", "poweroff") and not asked:
+            asked = True
+            subprocess.run(["systemctl", "--no-block", power], check=False)
+        if power.startswith("suspend") and power != slept:
+            slept = power  # every request has its own number
+            try:
+                call("/report", {**fixed, "state": "asleep"})
+            except (OSError, ValueError):
+                pass
+            print("sleep", flush=True)
+            before, until = gone(), time.monotonic() + 30
+            subprocess.run(["systemctl", "suspend"], check=False)  # comes back before the PC sleeps
+            while time.monotonic() < until and gone() - before < 1:
+                time.sleep(0.2)  # no report now: openHAB would think the PC is awake
+            last = None
+        now = state()
+        if have is None or now != last or time.monotonic() - sent >= EVERY:
+            try:
+                if have is None:
+                    s = call("/settings")
+                    have = s.get("hash")
+                    apply(s)
+                    print("settings received", flush=True)
+                r = call("/report", {**fixed, **now, "uptime": int(float(one("/proc/uptime", "0").split()[0])),
+                                     "load": cpu.load(), "memory": memory(), "temperature": temperature()})
+                last, sent, fails = now, time.monotonic(), 0
+                if r.get("settings") != have:
+                    have = None
+            except (OSError, ValueError) as e:
+                fails += 1
+                if fails in (1, 10, 100):
+                    print("openHAB:", e, flush=True)
+                time.sleep(min(2 * fails, 15))
+        time.sleep(0.5)
+
+
+main()

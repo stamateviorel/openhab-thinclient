@@ -1,0 +1,5 @@
+out/
+addon/target/
+__pycache__/
+# your own PCs
+install/start.json

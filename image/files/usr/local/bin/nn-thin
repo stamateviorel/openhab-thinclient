@@ -1,0 +1,19 @@
+#!/bin/bash
+# What openHAB asks over SSH: nn-thin reconnect | disconnect | reboot | shutdown | message <hex> | view | status
+ask() { echo "$(date +%s%N) $1" > /run/thinclient/ask/.new && mv /run/thinclient/ask/.new /run/thinclient/ask/request; }
+case "$1" in
+  reconnect)
+    # settings that were changed a moment ago count for this new connection
+    before=$(stat -c %y /run/thinclient/settings.json 2>/dev/null)
+    if kill -USR1 "$(cat /run/thinclient/agent.pid)" 2>/dev/null; then
+      for i in $(seq 20); do [ "$(stat -c %y /run/thinclient/settings.json 2>/dev/null)" != "$before" ] && break; sleep 0.2; done
+    fi
+    ask reconnect ;;
+  disconnect) ask disconnect ;;
+  message) [[ "$2" =~ ^([0-9a-f]{2})+$ ]] || { echo "nothing to show"; exit 2; }; ask "message $2" ;;
+  reboot) systemctl --no-block reboot ;;
+  shutdown) systemctl --no-block poweroff ;;
+  view) exec /usr/lib/thinclient/view ;;  # the screen, on standard input and output
+  status) cat /run/thinclient/session/state; echo; journalctl -b -n "${2:-40}" --no-pager _UID=1000 + _SYSTEMD_UNIT=thinclient-agent.service + _SYSTEMD_UNIT=thinclient-screen.service ;;
+  *) echo "nn-thin reconnect | disconnect | reboot | shutdown | message <hex> | view | status [lines]"; exit 2 ;;
+esac

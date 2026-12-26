@@ -1,0 +1,2 @@
+# A key or the mouse wakes a sleeping PC (by itself Linux only allows some keyboards to)
+ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_interface", ATTR{bInterfaceClass}=="03", RUN+="/bin/sh -c 'echo enabled > /sys$devpath/../power/wakeup'"

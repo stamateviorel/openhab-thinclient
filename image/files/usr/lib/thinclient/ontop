@@ -1,0 +1,11 @@
+#!/usr/bin/python3 -I
+"""ontop <window> <window>…: the other windows belong to the first one, so they stay above it even while it is full screen."""
+import ctypes, sys
+X, W = ctypes.CDLL("libX11.so.6"), ctypes.c_ulong
+X.XOpenDisplay.restype = ctypes.c_void_p
+X.XSetTransientForHint.argtypes, X.XRaiseWindow.argtypes, X.XCloseDisplay.argtypes = [ctypes.c_void_p, W, W], [ctypes.c_void_p, W], [ctypes.c_void_p]
+d, below, *above = X.XOpenDisplay(None), *(int(a, 16) for a in sys.argv[1:])
+for w in above:
+    X.XSetTransientForHint(d, w, below)
+    X.XRaiseWindow(d, w)
+X.XCloseDisplay(d)

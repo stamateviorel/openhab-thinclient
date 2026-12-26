@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="icon.png">
+<title>Thin clients</title>
+<link rel="stylesheet" href="xterm.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <strong class="brand"><img src="mark.png" alt="">Thin clients</strong>
+  <nav></nav>
+  <span class="right"><span id="server"></span><span id="theme"></span><a id="home" href="/"></a></span>
+</header>
+<div id="alert" role="alert"></div>
+<div id="problem" role="alert"></div>
+<div id="gate"></div>
+<main>
+  <div class="view" id="pcs-view">
+    <div class="tool-row" id="tools"></div>
+    <div class="workplace">
+      <div id="halves">
+        <div id="list"></div>
+        <div class="splitter flat" id="shell-split" role="separator" tabindex="0" hidden></div>
+        <section id="shell" hidden></section>
+      </div>
+      <div class="splitter" id="side-split" role="separator" tabindex="0"></div>
+      <aside id="side"></aside>
+    </div>
+  </div>
+  <div class="view" id="windows-view" hidden></div>
+  <div class="view" id="log-view" hidden></div>
+  <div class="view" id="server-view" hidden></div>
+</main>
+<footer id="status"></footer>
+<section id="screen" hidden></section>
+<dialog id="ask"></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="xterm.js"></script>
+<script src="addon-fit.js"></script>
+<script src="words.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

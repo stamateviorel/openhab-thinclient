@@ -1,0 +1,10 @@
+{
+  "server": { "config": { "officeAddress": "@ADDRESS@", "answerUnknown": true, "unknownWait": 60,
+    "leaveAlone": "",
+    "windowsPcs": "anna = 192.168.50.101 anna; bert = 192.168.50.102 bert; cora = 192.168.50.103 cora; meeting room = 192.168.50.104" } },
+  "clients": [
+    { "label": "cora", "config": { "mac": "02:00:00:00:00:21", "rdpHost": "192.168.50.103", "user": "cora", "autoLogin": true, "usbDrives": false } },
+    { "label": "anna", "config": { "mac": "02:00:00:00:00:22", "rdpHost": "192.168.50.101", "user": "anna" } },
+    { "label": "bert", "config": { "mac": "02:00:00:00:00:23", "rdpHost": "192.168.50.102", "user": "bert", "autoLogin": true } }
+  ]
+}

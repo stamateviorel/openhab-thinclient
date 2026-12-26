@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=openHAB
+Description=The openHAB logo while a thin client starts
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/openhab
+ScriptFile=/usr/share/plymouth/themes/openhab/openhab.script

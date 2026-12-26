@@ -1,0 +1,13 @@
+[Unit]
+Description=Thin client: talks to openHAB
+Requires=thinclient-hostkey.service
+After=thinclient-hostkey.service systemd-networkd.service
+
+[Service]
+ExecStart=/usr/bin/python3 -I /usr/lib/thinclient/agent
+Restart=always
+RestartSec=3
+TimeoutStopSec=6
+
+[Install]
+WantedBy=multi-user.target

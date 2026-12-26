@@ -1,0 +1,53 @@
+/* What the thin client shows by itself: login, questions, messages. openHAB's dark blue-grey and orange, no title bars. */
+@define-color back #20262c;
+@define-color card #2b333b;
+@define-color line #47525d;
+@define-color ink #f1f3f5;
+@define-color soft #a9b4bf;
+@define-color accent #e64a19;
+* { font-family: Inter, "DejaVu Sans", sans-serif; font-size: 15px; box-shadow: none; text-shadow: none; -gtk-icon-shadow: none; outline-style: none; }
+window { background: @back; color: @ink; }
+.page { min-width: 380px; padding: 12px; }
+.clock { font-size: 68px; font-weight: 600; }
+.date { color: @soft; font-size: 17px; margin: 0 0 44px; }
+.title { font-size: 25px; font-weight: 600; margin-top: 34px; }
+.text { color: @soft; margin-top: 12px; }
+.problem { color: #ffb0a3; margin-top: 12px; }
+.caption { color: @soft; font-size: 13px; margin: 18px 0 6px 2px; }
+combobox button.combo { min-height: 44px; padding: 0 14px; background: @card; border: 1px solid @line; }
+combobox button.combo cellview { color: @ink; }
+combobox button.combo:hover, combobox button.combo:checked { border-color: @soft; }
+combobox button.combo:focus { border-color: @accent; }
+combobox arrow { color: @soft; min-width: 18px; min-height: 18px; }
+menu { background: @card; border: 1px solid @line; border-radius: 8px; padding: 6px; }
+menuitem { padding: 11px 12px; border-radius: 6px; }
+menuitem, menuitem cellview { color: @ink; }
+menuitem:hover { background: @accent; }
+menuitem:hover cellview { color: #ffffff; }
+entry { min-height: 44px; padding: 0 14px; background: @card; color: @ink; caret-color: @ink; border: 1px solid @line; border-radius: 8px; }
+entry:focus { border-color: @accent; }
+entry selection { background: @accent; color: #ffffff; }
+entry image { color: #ffb84d; }
+spinner { color: @accent; min-width: 32px; min-height: 32px; margin-top: 26px; }
+.buttons { margin-top: 28px; }
+.more { margin-top: 14px; }
+button { min-height: 38px; padding: 0 16px; background: transparent; border: 1px solid transparent; border-radius: 8px; }
+button label { color: @soft; font-weight: 500; }
+button:hover { background: @card; }
+button:hover label { color: @ink; }
+button:focus { border-color: @line; }
+button.main { min-height: 46px; background: @accent; }
+button.main label { color: #ffffff; font-weight: 600; }
+button.main:hover { background: shade(@accent, 1.1); }
+button.main:active { background: shade(@accent, 0.9); }
+button.main:focus { border-color: #ffb0a3; }
+progressbar { margin-top: 10px; }
+progressbar trough, progressbar progress { min-height: 3px; border: 0; border-radius: 2px; background: @card; }
+progressbar progress { background: @soft; }
+/* a message lies over Windows: a card with an edge */
+.message { min-width: 440px; padding: 24px; background: @card; border: 1px solid #5b6875; }
+.message .text { color: @ink; font-size: 17px; margin: 0; }
+.message .buttons { margin-top: 20px; }
+.strip { padding: 5px 18px 6px; background: @card; border: 1px solid #5b6875; border-top-width: 0; border-bottom: 2px solid @accent; }
+.strip .text { color: @ink; font-size: 13px; margin: 0; }
+.message button.main { min-height: 38px; min-width: 70px; }

@@ -1,0 +1,28 @@
+#!/bin/bash
+# Once, inside the image while it is built. Never on a real machine.
+set -e
+[ "$THINCLIENT_IMAGE_BUILD" = 1 ] || { echo "only for the image build"; exit 1; }
+useradd --create-home --shell /bin/bash --groups audio,video,input,render thin
+passwd -l root >/dev/null; passwd -l thin >/dev/null
+chmod 755 /usr/lib/thinclient/* /usr/local/bin/nn-thin
+: > /etc/machine-id
+chmod -x /etc/update-motd.d/* 2>/dev/null || true
+echo thinclient > /etc/hostname
+ln -sf /usr/share/zoneinfo/Europe/Brussels /etc/localtime
+systemctl -q enable systemd-networkd systemd-resolved ssh thinclient-agent thinclient-screen thinclient-hostkey pcscd.socket
+systemctl -q mask getty@tty1 getty-static apt-daily.timer apt-daily-upgrade.timer dpkg-db-backup.timer fstrim.timer systemd-networkd-wait-online \
+  plymouth-quit.service plymouth-quit-wait.service  # the logo stays until the screen itself takes over
+systemctl -q set-default multi-user.target
+printf 'MODULES=most\nCOMPRESS=zstd\n' > /etc/initramfs-tools/conf.d/thinclient
+# The start part (initrd) only needs the network. Graphics drivers and their firmware (170 MB) load from the image itself, a
+# second later; left in without their firmware they would fail there and not be tried again, so both stay out.
+shopt -s nullglob
+aside=/var/tmp/aside
+for d in /usr/lib/modules/*/kernel/drivers/gpu/drm/{amd,i915,xe,nouveau,radeon} /usr/lib/firmware/{nvidia,i915,xe,amdgpu,radeon}; do
+  if [ -d "$d" ]; then mkdir -p "$aside${d%/*}"; mv "$d" "$aside$d"; fi
+done
+for k in /usr/lib/modules/*; do depmod "${k##*/}"; done
+update-initramfs -u -k all
+for d in $aside/usr/lib/modules/*/kernel/drivers/gpu/drm/* $aside/usr/lib/firmware/*; do mv "$d" "${d#"$aside"}"; done
+for k in /usr/lib/modules/*; do depmod "${k##*/}"; done
+find $aside -type d -empty -delete; [ ! -e $aside ]  # everything is back

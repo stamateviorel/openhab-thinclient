@@ -1,0 +1,23 @@
+#!/bin/sh
+# up|down <card>: an address in the office network that is used only for traffic from that address.
+# Everything else on this machine keeps the route it had.
+set -e
+dev=$2 ip=${ADDRESS%/*} table=163
+if [ "$1" = up ]; then
+  # accept answers on this card although this machine's normal route to the office goes through the router
+  echo 2 > "/proc/sys/net/ipv4/conf/$dev/rp_filter"
+  echo 1 > "/proc/sys/net/ipv6/conf/$dev/disable_ipv6" 2>/dev/null || true
+  # another card must not answer for this address, and this card not for the others
+  echo 1 > "/proc/sys/net/ipv4/conf/$dev/arp_ignore"
+  echo 2 > "/proc/sys/net/ipv4/conf/$dev/arp_announce"
+  ip link set "$dev" up
+  ip addr replace "$ADDRESS" brd + dev "$dev" noprefixroute
+  # everything sent from this address goes straight onto this card: only PCs in the office network use it
+  ip route replace default dev "$dev" scope link src "$ip" table $table
+  ip rule del from "$ip" table $table 2>/dev/null || true
+  ip rule add from "$ip" table $table priority 1163
+else
+  ip rule del from "$ip" table $table 2>/dev/null || true
+  ip route flush table $table 2>/dev/null || true
+  ip addr del "$ADDRESS" dev "$dev" 2>/dev/null || true
+fi

@@ -1,0 +1,152 @@
+#!/usr/bin/python3 -I
+"""One window of the thin client: window '<json>'. Ends with the number of the button; a login prints user and password.
+title, problem, text  what it says            buttons  [[word, number], ...], the first one is the main one (Enter)
+user                  asks user and password; words = [user, password, Windows PC]
+choices, chosen       [[Windows PC, its user], ...] to choose from, and which one is shown; its number is printed too
+busy                  something is going on    seconds  presses the main button by itself after this time
+language              of the date under the clock
+message               lies over Windows and leaves the keyboard there; with strip it is one small line at the top"""
+import json, os, sys, time
+os.environ["NO_AT_BRIDGE"] = "1"  # nobody listens there
+import gi
+gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
+from gi.repository import Gdk, GLib, Gtk, Pango
+
+HOME = "/usr/share/thinclient/"
+DATE = {  # the image has no locales
+    "nl": ("maandag dinsdag woensdag donderdag vrijdag zaterdag zondag",
+           "januari februari maart april mei juni juli augustus september oktober november december"),
+    "fr": ("lundi mardi mercredi jeudi vendredi samedi dimanche",
+           "janvier février mars avril mai juin juillet août septembre octobre novembre décembre"),
+    "en": ("Monday Tuesday Wednesday Thursday Friday Saturday Sunday",
+           "January February March April May June July August September October November December")}
+o = json.loads(sys.argv[1])
+message, strip = o.get("message"), o.get("strip")
+Gdk.set_program_class("Thinclient-strip" if strip else "Thinclient-message" if message else "Thinclient-window")  # openbox knows our windows by it
+css = Gtk.CssProvider()
+css.load_from_path(HOME + "look.css")
+Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_USER)
+
+top = Gtk.Window(title="Thin client", decorated=False, resizable=False, skip_taskbar_hint=True, deletable=False)
+page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+page.get_style_context().add_class("strip" if strip else "message" if message else "page")
+top.add(page)
+
+
+def end(code):
+    if entries:
+        print(entries[0].get_text(), entries[1].get_text(), chooser.get_active() if chooser else 0, sep="\n", flush=True)
+    sys.stdout.flush()
+    GLib.idle_add(Gtk.main_quit)
+    end.code = code
+
+
+def label(text, kind, box=page, center=not message):
+    l = Gtk.Label(label=text, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, max_width_chars=44, xalign=0.5 if center else 0,
+                  justify=Gtk.Justification.CENTER if center else Gtk.Justification.LEFT)
+    l.get_style_context().add_class(kind)
+    box.pack_start(l, False, False, 0)
+    return l
+
+
+def button(word, code, box, main=False):
+    b = Gtk.Button(label=word)
+    b.connect("clicked", lambda _: end(code))
+    if main:
+        b.get_style_context().add_class("main")
+        b.set_can_default(True)
+    box.pack_start(b, main and not message, main and not message, 0)
+    return b
+
+
+end.code, entries, chooser, main, buttons = 1, [], None, None, o.get("buttons", [])
+if message:
+    row = Gtk.Box(spacing=16)
+    if not strip:
+        row.pack_start(Gtk.Image(file=HOME + "mark.png", valign=Gtk.Align.START), False, False, 0)
+    label(o.get("text", ""), "text", row).set_valign(Gtk.Align.CENTER)
+    page.pack_start(row, True, True, 0)
+else:
+    days, months = (names.split() for names in DATE.get(o.get("language"), DATE["nl"]))
+    clock, date = label("", "clock"), label("", "date")
+    digits = Pango.AttrList()
+    digits.insert(Pango.attr_font_features_new("tnum"))  # all digits equally wide: nothing moves when the time changes
+    clock.set_attributes(digits)
+
+    def show_time():
+        t = time.localtime()
+        clock.set_text(f"{t.tm_hour:02}:{t.tm_min:02}")
+        date.set_text(f"{days[t.tm_wday]} {t.tm_mday} {months[t.tm_mon - 1]}")
+        return True
+    show_time()
+    GLib.timeout_add(1000, show_time)
+    page.pack_start(Gtk.Image(file=HOME + "logo.png"), False, False, 0)
+    if o.get("title"):
+        label(o["title"], "title")
+if o.get("problem"):
+    label(o["problem"], "problem")
+if o.get("text") and not message:
+    label(o["text"], "text")
+if o.get("choices"):
+    label(o["words"][2], "caption", center=False)
+    chooser = Gtk.ComboBoxText()
+    for name, _ in o["choices"]:
+        chooser.append_text(name)
+    chooser.set_active(o.get("chosen", 0))
+    page.pack_start(chooser, False, False, 0)
+
+    def other(_):
+        entries[0].set_text(o["choices"][chooser.get_active()][1])
+        entries[1].set_text("")
+        entries[1 if entries[0].get_text() else 0].grab_focus()
+    chooser.connect("changed", other)
+if "user" in o:
+    for word, text in zip(o["words"], (o["user"], "")):
+        label(word, "caption", center=False)
+        e = Gtk.Entry(text=text, activates_default=True)
+        page.pack_start(e, False, False, 0)
+        entries.append(e)
+    entries[0].set_activates_default(False)
+    entries[0].connect("activate", lambda _: entries[1].grab_focus())
+    entries[1].set_visibility(False)
+    entries[1].set_input_purpose(Gtk.InputPurpose.PASSWORD)
+if o.get("busy"):
+    s = Gtk.Spinner(active=True)
+    page.pack_start(s, False, False, 0)
+if buttons and buttons[0][0]:  # no word: only the small ones
+    row = Gtk.Box(halign=Gtk.Align.END if message else Gtk.Align.FILL)
+    row.get_style_context().add_class("buttons")
+    main = button(*buttons[0], row, True)
+    page.pack_start(row, False, False, 0)
+if o.get("seconds"):
+    bar, left = Gtk.ProgressBar(fraction=1), [o["seconds"] * 10]
+    page.pack_start(bar, False, False, 0)
+
+    def tick():
+        left[0] -= 1
+        bar.set_fraction(max(0, left[0] / (o["seconds"] * 10)))
+        if left[0] <= 0:
+            end(buttons[0][1])
+        return left[0] > 0
+    GLib.timeout_add(100, tick)
+if buttons[1:]:
+    row = Gtk.Box(halign=Gtk.Align.CENTER, spacing=4)
+    row.get_style_context().add_class("more")
+    for b in buttons[1:]:
+        button(*b, row)
+    page.pack_start(row, False, False, 0)
+if main:
+    top.set_default(main)
+    main.grab_focus()
+if entries:
+    entries[1 if o["user"] else 0].grab_focus()
+top.connect("delete-event", lambda *_: True)
+if message:
+    top.set_focus_on_map(False)  # who is typing goes on typing
+    top.set_keep_above(True)
+top.show_all()  # gives the first button the keyboard if nothing has it
+if not main:
+    top.set_focus(None)  # Enter must not restart or switch off the PC
+Gtk.main()
+sys.exit(end.code)

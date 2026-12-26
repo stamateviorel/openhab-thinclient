@@ -1,0 +1,10 @@
+[Unit]
+Description=USB stick %i
+BindsTo=dev-%i.device
+After=dev-%i.device
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/thinclient/usb add %i
+ExecStop=/usr/lib/thinclient/usb remove %i

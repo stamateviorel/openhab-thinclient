@@ -1,0 +1,14 @@
+[Unit]
+Description=SSH key of this start
+Before=ssh.service thinclient-agent.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+RuntimeDirectory=thinclient thinclient/ask
+RuntimeDirectoryPreserve=yes
+ExecStart=/usr/bin/install -d -m 0755 -o thin -g thin /run/thinclient/session
+ExecStart=/usr/bin/ssh-keygen -q -t ecdsa -b 256 -N "" -C "" -f /run/thinclient/ssh_host_ecdsa_key
+
+[Install]
+WantedBy=multi-user.target
