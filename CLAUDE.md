@@ -21,6 +21,10 @@ What it is and how to use, build and install it: `README.md`. Rules that must no
 - **A Mac asks in Apple's way** (BSDP, `DhcpPacket.macAnswer`): it already has its address and sends DHCPINFORM, so the answer goes to that address and
   to the port it names. Two start files, because some Macs hang with one of them: `ThinClientService.macFile` gives the other one when
   the last start never came back for `boot.ipxe`. The start script for a Mac has no `shim` line, a Mac has no Secure Boot of Microsoft's kind.
+- **Where screens stand is worked out in `usr/lib/thinclient/screens`**, without touching a screen, so `tests/screens_test.py` can try thousands of
+  arrangements. The page does the same sum in `web/screens.js`: change both. Nothing saved may leave a PC without a picture: an unknown
+  screen, a refused resolution or a card that cannot scale falls back to something that works.
+- **A new arrangement never disturbs who is working**: at once on the login screen, otherwise at the next connection.
 - **Our page, `/rest/thinclient` and the log never show a password** (`passwordSaved` only). A PC gets it from
   `/thinclient-boot/settings`, with its start token and only when *autoLogin* is on. openHAB itself keeps it readable, as for
   every add-on: in its database and for administrators in the Thing's own page (checked: not for others, also

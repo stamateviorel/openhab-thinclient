@@ -135,6 +135,10 @@
 				<label>resolution</label>
 				<advanced>true</advanced>
 			</parameter>
+			<parameter name="layout" type="text" groupName="screen">
+				<label>layout</label>
+				<advanced>true</advanced>
+			</parameter>
 			<parameter name="screenOffMinutes" type="integer" groupName="screen" min="0">
 				<label>screenOffMinutes</label>
 				<default>5</default>

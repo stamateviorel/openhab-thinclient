@@ -1,0 +1,145 @@
+"""Where every screen goes. Loaded by the session; nothing in here touches a screen, so tests/screens_test.py can try every case."""
+import json, re
+
+TURNS = ("normal", "left", "right", "inverted")
+
+
+def outputs(text):
+    """What xrandr says: {connector: None when nothing is plugged in, or what is known about the screen}."""
+    out, name = {}, None
+    for line in text.splitlines():
+        if m := re.match(r"(\S+) (connected|disconnected)", line):
+            name = m[1]
+            at, mm = re.search(r" (\d+)x(\d+)\+(\d+)\+(\d+) ", line), re.search(r" (\d+)mm x (\d+)mm", line)
+            out[name] = {"modes": [], "best": "", "edid": "", "now": [int(v) for v in at.groups()] if at else None,
+                         "mm": [int(v) for v in mm.groups()] if mm else [0, 0]} if m[2] == "connected" else None
+        elif name and out[name] is not None:
+            if m := re.match(r"\s+(\d+x\d+)\s+(.*)", line):
+                if m[1] not in out[name]["modes"]:
+                    out[name]["modes"].append(m[1])
+                if "+" in m[2] and not out[name]["best"]:
+                    out[name]["best"] = m[1]
+            elif m := re.fullmatch(r"\t\t([0-9a-f]{32})", line):
+                out[name]["edid"] += m[1]
+    return out
+
+
+def plugged(all_):
+    """The connectors with a screen, always in the same order: DP-2 before DP-10."""
+    return sorted((n for n, o in all_.items() if o and o["modes"]), key=lambda n: [(0, int(p), "") if p.isdigit() else (1, 0, p) for p in re.split(r"(\d+)", n) if p])
+
+
+def name(edid):
+    """The model, as its maker wrote it in the screen."""
+    try:
+        d = bytes.fromhex(edid)
+        for i in range(54, 126, 18):
+            if d[i:i + 5] == b"\0\0\0\xfc\0":
+                return re.sub(r"[^ -~]", "", d[i + 5:i + 18].split(b"\n")[0].decode("ascii", "replace")).strip()
+    except (ValueError, IndexError):
+        pass
+    return ""
+
+
+def wishes(layout):
+    """openHAB's text, [{id, x, y, mode, scale, rotate, main, on}], by connector. Rubbish counts as nothing."""
+    try:
+        return {str(e["id"]): e for e in json.loads(layout or "[]")}
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return {}
+
+
+def number(v, default=0):
+    return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and abs(v) < 1e5 else default
+
+
+def over(a, b):
+    return a["x"] < b["x"] + b["w"] and b["x"] < a["x"] + a["w"] and a["y"] < b["y"] + b["h"] and b["y"] < a["y"] + a["h"]
+
+
+def beside(a, b):
+    """They share a piece of an edge."""
+    return (a["x"] in (b["x"] + b["w"], b["x"] - a["w"]) and a["y"] < b["y"] + b["h"] and b["y"] < a["y"] + a["h"]
+            or a["y"] in (b["y"] + b["h"], b["y"] - a["h"]) and a["x"] < b["x"] + b["w"] and b["x"] < a["x"] + a["w"])
+
+
+def place(rows):
+    """Gives every screen its place next to another one. Windows wants them against each other and never over each other, so a wish that does
+    not fit (a screen is missing, or has another size than openHAB thought) becomes the nearest thing that does."""
+    main = next(r for r in rows if r["main"])
+    done, todo = [main], [r for r in rows if r is not main]
+    while todo:
+        r = next((r for r in todo if r["known"] and any(beside(r, d) for d in done) and not any(over(r, d) for d in done)), None)
+        if not r:
+            r = min(todo, key=lambda r: (not r["known"], abs(r["x"] - main["x"]) if r["known"] else 0))
+            if r["known"] and r["x"] < main["x"]:
+                edge = min(done, key=lambda d: d["x"])
+                r["x"], r["y"] = edge["x"] - r["w"], edge["y"]
+            else:
+                edge = max(done, key=lambda d: d["x"] + d["w"])
+                r["x"], r["y"] = edge["x"] + edge["w"], edge["y"]
+        todo.remove(r)
+        done.append(r)
+    left, up = min(r["x"] for r in done), min(r["y"] for r in done)
+    for r in done:
+        r["x"] -= left
+        r["y"] -= up
+    return sorted(done, key=lambda r: (not r["main"], r["x"], r["y"]))
+
+
+def plan(all_, layout="", which="all", resolution="", plain=False):
+    """The screens to use, the main one first, each with its size (as Windows sees it) and place. plain: nothing made bigger."""
+    want, there = wishes(layout), plugged(all_)
+    use = [n for n in there if want.get(n, {}).get("on") is not False] or there  # all switched off: that was meant for other screens
+    rows = []
+    for n in use:
+        o, e = all_[n], want.get(n, {})
+        fixed = e.get("mode") or resolution
+        mode = fixed if fixed in o["modes"] else o["best"] or o["modes"][0]
+        w, h = map(int, mode.split("x"))
+        # a small screen with very many dots (4K of 21 inch): twice as big, or nobody can read it
+        fine = o["mm"][0] > 150 and w >= 3000 and w / o["mm"][0] * 25.4 > 170
+        scale = number(e.get("scale"))
+        scale = 100 if plain else scale if 100 <= scale <= 300 else 200 if fine else 100
+        turn = e.get("rotate") if e.get("rotate") in TURNS else "normal"
+        size = [v * 100 // scale // 2 * 2 for v in (w, h)]
+        side = turn in ("left", "right")
+        rows.append({"id": n, "mode": mode, "scale": scale, "rotate": turn, "factor": [int(s / v * 1e6) / 1e6 for s, v in zip(size, (w, h))],
+                     "w": size[side], "h": size[not side], "x": number(e.get("x")), "y": number(e.get("y")), "known": bool(e), "main": e.get("main") is True})
+    if not rows:
+        return []
+    main = next((r for r in rows if r["main"]), None) or next((r for r in rows if r["known"]), rows[0])
+    for r in rows:
+        r["main"] = r is main
+    return place([main] if which == "first" else rows)
+
+
+def command(all_, rows):
+    """The xrandr command for it."""
+    a = ["xrandr"]
+    for r in rows:
+        a += ["--output", r["id"], "--mode", r["mode"], "--pos", f"{r['x']}x{r['y']}", "--rotate", r["rotate"]]
+        now = (all_.get(r["id"]) or {}).get("now")
+        if r["scale"] == 100:
+            # only back from another size: some graphics drivers refuse every word about scaling, and then nothing happens at all
+            a += ["--scale", "1x1"] if now and not {"{}x{}".format(*now[:2]), "{1}x{0}".format(*now[:2])} & set(all_[r["id"]]["modes"]) else []
+        else:
+            a += ["--scale", "{}x{}".format(*r["factor"]), "--filter", "nearest" if r["scale"] % 100 == 0 else "bilinear"]
+        if r["main"]:
+            a.append("--primary")
+    for n in all_:
+        if n not in [r["id"] for r in rows]:
+            a += ["--output", n, "--off"]
+    return a
+
+
+def describe(all_, rows):
+    """For openHAB's page: every screen that is plugged in, also one that is not used."""
+    used, out = {r["id"]: r for r in rows}, []
+    for i, n in enumerate(plugged(all_), 1):
+        o, r = all_[n], used.get(n)
+        d = {"n": i, "id": n, "name": name(o["edid"]), "mm": o["mm"], "best": o["best"] or o["modes"][0], "modes": o["modes"][:24], "on": bool(r)}
+        if r:
+            d.update({k: r[k] for k in ("mode", "scale", "rotate", "main", "x", "y", "w", "h")})
+        out.append(d)
+    return out

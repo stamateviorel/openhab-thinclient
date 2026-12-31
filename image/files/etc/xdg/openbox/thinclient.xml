@@ -11,5 +11,6 @@
     <application class="Thinclient-window"><decor>no</decor><focus>yes</focus><position force="yes"><x>center</x><y>center</y><monitor>primary</monitor></position></application>
     <application class="Thinclient-message"><decor>no</decor><focus>no</focus><layer>above</layer><position force="yes"><x>center</x><y>center</y><monitor>primary</monitor></position></application>
     <application class="Thinclient-strip"><decor>no</decor><focus>no</focus><layer>above</layer><position force="yes"><x>center</x><y>0</y><monitor>primary</monitor></position></application>
+    <application class="Thinclient-number"><decor>no</decor><focus>no</focus><layer>above</layer></application>
   </applications>
 </openbox_config>

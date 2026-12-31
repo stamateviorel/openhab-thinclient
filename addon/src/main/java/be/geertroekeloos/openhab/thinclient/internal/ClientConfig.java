@@ -11,6 +11,8 @@ public class ClientConfig {
     public boolean autoLogin = false;
     public String screens = "all";
     public String resolution = "";
+    /** Places of the screens, see {@link Layout}; empty = next to each other. */
+    public String layout = "";
     public String keyboard = "be";
     public String language = "nl";
     public boolean sound = true;

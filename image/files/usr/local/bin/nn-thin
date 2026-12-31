@@ -1,5 +1,5 @@
 #!/bin/bash
-# What openHAB asks over SSH: nn-thin reconnect | disconnect | reboot | shutdown | message <hex> | view | status
+# What openHAB asks over SSH: nn-thin reconnect | disconnect | numbers | sleeptest | reboot | shutdown | message <hex> | view | status
 ask() { echo "$(date +%s%N) $1" > /run/thinclient/ask/.new && mv /run/thinclient/ask/.new /run/thinclient/ask/request; }
 case "$1" in
   reconnect)
@@ -10,10 +10,12 @@ case "$1" in
     fi
     ask reconnect ;;
   disconnect) ask disconnect ;;
+  numbers) ask numbers ;;
+  sleeptest) : > /run/thinclient/sleeptest ;;  # the agent does it
   message) [[ "$2" =~ ^([0-9a-f]{2})+$ ]] || { echo "nothing to show"; exit 2; }; ask "message $2" ;;
   reboot) systemctl --no-block reboot ;;
   shutdown) systemctl --no-block poweroff ;;
   view) exec /usr/lib/thinclient/view ;;  # the screen, on standard input and output
   status) cat /run/thinclient/session/state; echo; journalctl -b -n "${2:-40}" --no-pager _UID=1000 + _SYSTEMD_UNIT=thinclient-agent.service + _SYSTEMD_UNIT=thinclient-screen.service ;;
-  *) echo "nn-thin reconnect | disconnect | reboot | shutdown | message <hex> | view | status [lines]"; exit 2 ;;
+  *) echo "nn-thin reconnect | disconnect | numbers | sleeptest | reboot | shutdown | message <hex> | view | status [lines]"; exit 2 ;;
 esac

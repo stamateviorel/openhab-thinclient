@@ -77,13 +77,13 @@ public class ThinClientResource implements RESTResource {
     private static final String AUTO_TAG = "ThinClientItem";
     /** The only settings the page may write; the names are the fields of ClientConfig / ServerConfig. */
     private static final Set<String> CLIENT_KEYS = Set.of("mac", "rdpHost", "rdpPort", "domain", "user", "password",
-            "autoLogin", "screens", "resolution", "keyboard", "language", "sound", "microphone", "camera", "usbDrives",
+            "autoLogin", "screens", "resolution", "layout", "keyboard", "language", "sound", "microphone", "camera", "usbDrives",
             "cardReader", "clipboard", "screenOffMinutes", "extraOptions", "chooseWindows", "loginAfterScreenOff",
             "sleepMinutes");
     private static final Set<String> SERVER_KEYS = Set.of("officeAddress", "answerUnknown", "unknownWait",
             "leaveAlone", "windowsPcs");
     private static final Set<String> ACTIONS = Set.of("wake", "reboot", "shutdown", "reconnect", "disconnect",
-            "message");
+            "message", "numbers", "sleeptest");
 
     private final Logger logger = LoggerFactory.getLogger(ThinClientResource.class);
     private final Gson gson = new Gson();
@@ -321,6 +321,13 @@ public class ThinClientResource implements RESTResource {
                 return bad("same-mac");
             }
             values.put("mac", mac);
+        }
+        if (values.containsKey("layout")) {
+            String layout = Layout.clean(String.valueOf(values.get("layout")));
+            if (layout == null) {
+                return bad("bad-input");
+            }
+            values.put("layout", layout);
         }
         if (!configure(t, values)) {
             return bad("bad-input");

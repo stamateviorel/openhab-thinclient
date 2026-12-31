@@ -1,7 +1,10 @@
 #!/usr/bin/python3 -I
 """The screen of the thin client: log in, open the Windows PC with FreeRDP, and start over when that ends."""
-import ctypes, glob, json, os, re, shlex, signal, socket, subprocess, sys, time
+import ctypes, glob, json, os, re, shlex, signal, socket, subprocess, sys, time, types
 
+Screens = types.ModuleType("screens")
+with open("/usr/lib/thinclient/screens") as f:
+    exec(compile(f.read(), f.name, "exec"), Screens.__dict__)
 RUN = "/run/thinclient/"
 SESSION = RUN + "session/"
 TITLE = "thinclient-rdp"
@@ -34,7 +37,9 @@ settings = {}
 seen_settings = seen_request = 0
 messages = []
 watched = None  # the strip that says so while somebody looks at this screen in openHAB
-screens = 0
+plugged = []  # the connectors that had a screen when they were placed
+monitors = []  # what openHAB shows about them
+arranged = None  # what openHAB wanted then
 target = {}  # the Windows PC that is used now: name, host, port, user
 
 
@@ -48,7 +53,7 @@ def run(*a):
 
 def tell(state, detail=""):
     with open(SESSION + ".state", "w") as f:
-        json.dump({"state": state, "detail": detail, "screens": screens, "windows": target.get("name", "")}, f)
+        json.dump({"state": state, "detail": detail, "screens": sum(m["on"] for m in monitors), "monitors": monitors, "windows": target.get("name", "")}, f)
     os.replace(SESSION + ".state", SESSION + "state")
     print("state:", state, detail, flush=True)
 
@@ -183,45 +188,64 @@ def request():
         rest.light()  # a message on a dark screen helps nobody
         messages.append(dialog((w("ok"), 0), text=text, message=True))
         return ""
+    if verb == "numbers":
+        rest.light()
+        show_numbers()
+        return ""
     return verb
 
 
-def connected_outputs():
-    out, name = {}, None
-    for line in run("xrandr", "--query").splitlines():
-        m = re.match(r"(\S+) (connected|disconnected)", line)
-        if m:
-            name = m[1]
-            out[name] = [] if m[2] == "connected" else None
-        elif name and out[name] is not None and (m := re.match(r"\s+(\d+x\d+)\s", line)):
-            out[name].append(m[1])
-    return out
+def wanted():
+    return settings.get("layout", ""), settings.get("screens", "all"), settings.get("resolution", "")
 
 
 def arrange():
-    """All screens next to each other, in the order of their connectors; the first one is the main screen."""
-    global screens
+    """Places all screens as openHAB says; without a word from openHAB next to each other, in the order of their connectors."""
+    global plugged, arranged, monitors
     while True:
-        all_ = connected_outputs()
+        all_ = Screens.outputs(run("xrandr", "--prop"))
         # a screen that was off needs a few seconds before it is there again
-        if sum(map(bool, all_.values())) >= screens or time.monotonic() - rest.lit > 5:
+        if len(Screens.plugged(all_)) >= len(plugged) or time.monotonic() - rest.lit > 5:
             break
         time.sleep(0.5)
-    on = sorted((n for n, modes in all_.items() if modes), key=lambda n: [int(p) if p.isdigit() else p for p in re.split(r"(\d+)", n)])
-    use = on[:1] if settings.get("screens") == "first" else on
-    cmd, before = ["xrandr"], None
-    for n in use:
-        want = settings.get("resolution", "")
-        cmd += ["--output", n] + (["--mode", want] if want in all_[n] else ["--auto"]) + (["--right-of", before] if before else ["--primary", "--pos", "0x0"])
-        before = n
-    for n in all_:
-        if n not in use:
-            cmd += ["--output", n, "--off"]
-    if use:
-        run(*cmd)
-    screens = len(use)
+    arranged, use = wanted(), Screens.plan(all_, *wanted())
+    for again in (True, False):
+        if use:
+            r = subprocess.run(Screens.command(all_, use), capture_output=True, text=True, check=False)
+            if r.returncode:
+                print("xrandr:", r.stderr.strip()[:300], flush=True)
+                if any(r["scale"] != 100 for r in use):  # this graphics card cannot make things bigger: better small than dark
+                    use = Screens.plan(all_, *arranged, plain=True)
+                    run(*Screens.command(all_, use))
+        all_ = Screens.outputs(run("xrandr", "--prop"))
+        now = {n: o["now"] for n, o in all_.items() if o and o["now"]}
+        on = [r for r in use if r["id"] in now]
+        if len(on) == len(use) and all(now[r["id"]] == [r[k] for k in "whxy"] for r in use) or not on or not again:
+            break
+        # a screen did not come on or became another size: the others and their places have to fit what is really there
+        for r in on:
+            r["w"], r["h"] = now[r["id"]][:2]
+        if not any(r["main"] for r in on):
+            on[0]["main"] = True
+        use = Screens.place(on)
+    monitors, plugged = Screens.describe(all_, use), Screens.plugged(all_)
+    print("screens:", ", ".join(f"{r['id']} {r['w']}x{r['h']}+{r['x']}+{r['y']}" for r in use), flush=True)
     run("xsetroot", "-solid", "#20262c", "-cursor_name", "left_ptr")
     return use
+
+
+def new_screen():
+    """One was plugged in or switched on that is not used yet, and openHAB did not say to leave it dark."""
+    want = Screens.wishes(settings.get("layout"))
+    return settings.get("screens") != "first" and any(n not in plugged and want.get(n, {}).get("on") is not False
+                                                      for n in Screens.plugged(Screens.outputs(run("xrandr", "--query"))))
+
+
+def show_numbers():
+    """The number openHAB's page gives each screen, on that screen, for a moment."""
+    for m in monitors:
+        if m["on"]:
+            messages.append(dialog(message=True, number=m["n"], text=m["name"] or m["id"], at=[m["x"], m["y"]]))
 
 
 def dialog(*buttons, **what):
@@ -342,7 +366,9 @@ def arguments(user, password, count, plain):
     if target.get("domain"):
         a.append("/d:" + target["domain"])
     if count > 1:
-        a.append("/multimon")
+        # FreeRDP takes the first number for the main screen
+        order = re.findall(r"^ *(\d+): \+(\*?)", run("xrandr", "--listactivemonitors"), re.M)
+        a += ["/multimon", "/monitors:" + ",".join(i for i, _ in sorted(order, key=lambda o: not o[1]))]
     sound = (s.get("sound") or s.get("microphone")) and sound_ready()
     a.append("/sound:sys:pulse" if s.get("sound") and sound else "/audio-mode:2")
     if s.get("microphone") and sound:
@@ -396,9 +422,8 @@ def windows(user, password, plain=False):
             if messages and lifted != messages and over_windows():
                 lifted = messages[:]
             # a screen that was switched on later joins; one that only sleeps changes nothing
-            now = [n for n, m in connected_outputs().items() if m] if int(time.monotonic()) % 5 == 0 and not rest.dark else None
-            if now is not None:
-                odd = odd + 1 if settings.get("screens") != "first" and len(now) > len(use) else 0
+            if int(time.monotonic()) % 5 == 0 and not rest.dark:
+                odd = odd + 1 if new_screen() else 0
                 if odd > 6:
                     asked = "reconnect"
                     p.terminate()
@@ -444,6 +469,8 @@ def main():
     typed, problem, wait, refused = None, "", False, None
     while True:
         load()
+        if arranged != wanted():
+            arrange()
         if not settings.get("rdpHost"):
             tell("ready", "no-settings")
             ask(dialog(("", 0), *POWER(), **head("no-settings")))

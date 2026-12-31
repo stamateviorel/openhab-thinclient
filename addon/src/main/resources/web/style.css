@@ -180,3 +180,10 @@ header .right{gap:8px}#home{display:none}
 .small{min-height:30px;padding:0 8px;border-color:transparent;background:none;color:var(--muted)}
 .small:hover{color:var(--bad)}
 @container (max-width:640px){.edit :is(th,td):nth-child(4),.edit :is(th,td):nth-child(5){display:none}.edit input{min-width:5em}}
+.board{position:relative;height:230px;margin:10px 0 14px;border:1px solid var(--line);border-radius:10px;background:var(--frame);overflow:hidden;touch-action:none}
+.scr{position:absolute;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;min-height:0;padding:2px;border:1px solid var(--control);border-radius:5px;overflow:hidden;cursor:grab;transition:none;line-height:1.25}
+.scr.current{border-color:var(--accent);background:var(--select);color:var(--select-text)}
+.scr.drag{cursor:grabbing;z-index:1;opacity:.85}
+.scr>*{flex:none}.scr b{font-size:17px;line-height:1.1}.scr :is(span,small,i){max-width:100%;overflow:hidden;text-overflow:ellipsis;font-size:10.5px;font-weight:400}.scr i{font-style:normal;font-weight:600;color:var(--mark)}
+.quiet{color:var(--muted)}
+.apart{margin-top:12px}

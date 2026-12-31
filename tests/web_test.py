@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Walks the management page in a real browser: ./web_test.py <openHAB url> <chrome> <admin user> <password> <folder for pictures>
-Only for a throwaway openHAB. LIST=anna, PC=<label> and SCREEN=<label> do only the start list, the SSH window or the screen. Standard library only (a small WebSocket client for Chrome's debugging port)."""
+Only for a throwaway openHAB. LIST=anna, PC=<label>, SCREEN=<label> and PLACES=<label> <mac> do only the start list, the SSH window or the screen. Standard library only (a small WebSocket client for Chrome's debugging port)."""
 import base64, json, os, socket, struct, subprocess, sys, tempfile, time, urllib.request
 URL, CHROME, USER, PASSWORD, OUT = sys.argv[1:6]
 os.makedirs(OUT, exist_ok=True)
@@ -97,6 +97,38 @@ try:
         p.click("Van hier laten starten", "document.querySelector('#side')"); check("asks first", p.until("document.querySelector('#ask[open]')")); p.picture("list-2"); p.click("Van hier laten starten", "document.querySelector('#ask')")
         check("and then it starts from here", p.until("!" + row + ".innerText.includes('Andere server') && !document.querySelector('#side').innerText.includes('Start nog van')"), p.js(row + ".innerText")); p.picture("list-3")
         print("RESULT:", "all good" if not bad else f"{bad} wrong"); sys.exit(bool(bad))
+    if os.environ.get("PLACES"):  # the tab Screens; the test itself plays a PC with a 21 inch 4K screen and two ordinary ones
+        import re, threading
+        label, mac = os.environ["PLACES"].rsplit(" ", 1); http = lambda path, d=None, h={}: json.loads(b) if (b := urllib.request.urlopen(urllib.request.Request(URL + path, data=d and json.dumps(d).encode(), headers=h), timeout=9).read())[:1] == b"{" else b.decode()
+        token = {"Content-Type": "application/json", "X-Start-Token": re.search(r"nn\.token=(\S+)", http(f"/thinclient-boot/boot.ipxe?mac={mac.replace(':', '-')}&model=iMac18,2&serial=1&n=0"))[1]}
+        few = ["1920x1080", "1600x900", "1280x720"]; mon = lambda n, i, name, mm, best, x, w, h: {"n": n, "id": i, "name": name, "mm": mm, "best": best, "modes": [best] + few, "on": True, "main": n == 1, "mode": best, "scale": 100, "rotate": "normal", "x": x, "y": 0, "w": w, "h": h}
+        report = {"state": "login", "screens": "3", "model": "Apple iMac18,2", "uptime": 60, "load": 5, "memory": 20, "hw": {"bios": "529", "net": "tg3 +", "sleep": "deep", "sound": "HDA Intel PCH", "camera": "FaceTime HD Camera", "reader": False, "graphics": "amdgpu"}, "sleepTest": {"at": 1.79e12, "slept": 48, "by": "network"},
+                  "monitors": [mon(1, "DP-1", "LS27D300G", [598, 336], "1920x1080", 0, 1920, 1080), mon(2, "DP-2", "LS27D300G", [598, 336], "1920x1080", 1920, 1920, 1080), mon(3, "eDP-1", "iMac", [475, 267], "4096x2304", 3840, 2048, 1152)]}
+        tell = lambda: http("/thinclient-boot/report?mac=" + mac, report, token); tell()
+        threading.Thread(target=lambda: [(time.sleep(10), tell()) for _ in range(12)], daemon=True).start()
+        row = "[...document.querySelectorAll('#list .pc')].find(r => r.querySelector('.c-name').textContent === " + json.dumps(label) + ")"; side = "document.querySelector('#side')"
+        p.until(row); p.press(row); check("hardware and the sleep test under Status", p.until(side + ".innerText.includes('tg3 (wekken aan, deep)') && " + side + ".innerText.includes('wakker door het netwerk na 48 s')"), p.js(side + ".innerText")); p.picture("places-0")
+        p.click("Schermen", side); check("three screens, and every button fits", p.until("document.querySelectorAll('.scr').length === 3 && [...document.querySelectorAll('#side button')].every(b => b.getBoundingClientRect().right <= innerWidth)"), p.js(side + ".innerText")); time.sleep(.4); p.picture("places-1")
+        box = lambda n: p.js(f"(r => [r.x, r.y, r.width, r.height])([...document.querySelectorAll('.scr')].find(b => b.querySelector('b').textContent === '{n}').getBoundingClientRect())")
+        def drag(n, x, y):
+            a = box(n); a = (a[0] + a[2] / 2, a[1] + a[3] / 2); m = lambda t, x, y: p.call("Input.dispatchMouseEvent", type=t, x=x, y=y, button="left", buttons=0 if t == "mouseReleased" else 1, clickCount=1)
+            m("mousePressed", *a); [m("mouseMoved", a[0] + (x - a[0]) * i / 6, a[1] + (y - a[1]) * i / 6) for i in range(1, 7)]; m("mouseReleased", x, y); time.sleep(.3)
+        one = box(1); drag(3, one[0] + one[2] - 4, one[1] + one[3] / 2); order = lambda: [n for _, n in sorted((box(n)[0], n) for n in (1, 2, 3))]
+        drag(3, box(1)[0] - 30, one[1] + 20) if order()[0] != 3 else None; check("the third one dragged to the left of the first", order()[0] == 3, [box(n) for n in (1, 2, 3)])
+        far = box(2); drag(2, box(3)[0] - 40, far[1] + far[3] / 2); check("and the second one left of that", order() == [2, 3, 1], [box(n) for n in (1, 2, 3)]); p.picture("places-2")
+        p.press("[...document.querySelectorAll('.scr')].find(b => b.querySelector('b').textContent === '3')"); time.sleep(.2); check("chosen by a click", p.until("document.querySelector('#screensForm h3').textContent.includes('Scherm 3')".replace("#screensForm", "#side form"))); p.js("[...document.querySelectorAll('#side form .tick')].find(l => l.textContent.startsWith('Hoofdscherm')).querySelector('input').click()"); time.sleep(.2)
+        pick = lambda word, v: p.js(f"(s => {{ s.value = {json.dumps(v)}; s.dispatchEvent(new Event('change', {{bubbles: true}})); }})([...document.querySelectorAll('#side form .field')].find(f => f.innerText.startsWith({json.dumps(word)})).querySelector('select'))")
+        p.press("[...document.querySelectorAll('.scr')].find(b => b.querySelector('b').textContent === '1')"); time.sleep(.2); pick("Draaien", "left"); time.sleep(.2); b = box(1); check("turned: higher than wide", b[3] > b[2], b); pick("Grootte", "125"); time.sleep(.2); check("no text falls outside its box", p.js("[...document.querySelectorAll('.scr')].every(b => b.scrollHeight <= b.clientHeight + 1)")); check("125 %", p.js(side + ".innerText").count("864×1536"), p.js("document.querySelector('.board').innerText")); p.picture("places-3")
+        p.click("Opslaan en toepassen", side); check("saved, and honest that the PC did not answer", p.until("document.querySelector('#toast').textContent.includes('Opgeslagen')"), p.js(side + ".innerText + document.querySelector('#toast').textContent"))
+        got = json.loads(http("/thinclient-boot/settings?mac=" + mac, None, token)["layout"]); by = {s["id"]: s for s in got}; print("     ", got)
+        check("the PC gets exactly that", by["eDP-1"]["main"] and by["DP-1"]["rotate"] == "left" and by["DP-1"]["scale"] == 125 and by["DP-2"]["x"] == 0 and by["eDP-1"]["x"] == 1920 and by["DP-1"]["x"] == 1920 + 2048 and "scale" not in by["eDP-1"], got)
+        time.sleep(1); p.js("document.querySelector('.scr').focus()"); p.call("Input.dispatchKeyEvent", type="keyDown", key="ArrowDown", code="ArrowDown", windowsVirtualKeyCode=40); time.sleep(.3); check("with the arrow keys too", p.js("!document.querySelector('#side .primary').disabled")); p.click("Annuleren", side); time.sleep(.5); check("cancel brings back what was saved", order() == [2, 3, 1])
+        p.press("[...document.querySelectorAll('.scr')].find(b => b.querySelector('b').textContent === '2')"); time.sleep(.2); p.js("[...document.querySelectorAll('#side form .tick')].find(l => l.textContent.startsWith('Dit scherm')).querySelector('input').click()"); check("one switched off: it goes from the board and stays reachable", p.until("document.querySelectorAll('.scr').length === 2 && " + side + ".innerText.includes('Niet gebruikt')")); p.picture("places-4"); p.click("Annuleren", side)
+        p.size(390, 800, True); time.sleep(.5); check("fits on a phone", p.js("document.documentElement.scrollWidth <= innerWidth && document.querySelectorAll('.scr').length === 3")); p.picture("places-5"); p.size(1280, 860)
+        p.click("Automatisch", side); p.until("document.querySelector('#ask[open]')"); p.click("Automatisch", "document.querySelector('#ask')"); end = time.time() + 12
+        while (left := http("/thinclient-boot/settings?mac=" + mac, None, token)["layout"]) and time.time() < end: time.sleep(.3)
+        check("automatic again", not left and p.until("document.querySelectorAll('.scr').length === 3 && !document.querySelector('#ask[open]')"), left + p.js(side + ".innerText + document.querySelector('#toast').textContent")); p.picture("places-6")
+        log = [l for l in p.log if "favicon" not in l and "/action" not in l]; check("no errors in the browser", not log, log); print("RESULT:", "all good" if not bad else f"{bad} wrong"); sys.exit(bool(bad))
     if os.environ.get("SCREEN"):  # only the screen of a PC that is really on (see pc_start.sh), at its login window
         row = "[...document.querySelectorAll('#list .pc')].find(r => r.querySelector('.c-name').textContent === " + json.dumps(os.environ["SCREEN"]) + ")"
         # how much of the picture is openHAB's orange, and how many colours there are

@@ -47,6 +47,7 @@ progressbar progress { background: @soft; }
 /* a message lies over Windows: a card with an edge */
 .message { min-width: 440px; padding: 24px; background: @card; border: 1px solid #5b6875; }
 .message .text { color: @ink; font-size: 17px; margin: 0; }
+.message .number { font-size: 90px; font-weight: 600; color: #ffb84d; margin: 0 12px 0 0; }
 .message .buttons { margin-top: 20px; }
 .strip { padding: 5px 18px 6px; background: @card; border: 1px solid #5b6875; border-top-width: 0; border-bottom: 2px solid @accent; }
 .strip .text { color: @ink; font-size: 13px; margin: 0; }

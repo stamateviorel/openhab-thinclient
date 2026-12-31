@@ -22,7 +22,7 @@ If openHAB is down, a PC that is already on keeps working; only starting a PC ne
 | `addon/` | the openHAB add-on (one jar): boot server, web page, REST, SSH, automations |
 | `image/` | the Linux of the thin clients: `build.sh` makes it in a throwaway container, `freerdp.sh` makes a newer FreeRDP than Debian's |
 | `install/` | `pack.sh` collects everything for the openHAB machine, `install.sh` puts it there (and removes it) |
-| `tests/` | `api_test.py` (whole life of a client through a running openHAB), `web_test.py` (the page), `pc_test.py` (daily life of a PC), `pxe_test.py`, `network_test.sh` (the office card), `install_test.sh`, `boot_test.sh` + `windows_sees.ps1` (a complete start in a virtual PC on a test machine, and what Windows then gets), `grow_test.sh` |
+| `tests/` | `api_test.py` (whole life of a client through a running openHAB), `web_test.py` (the page), `pc_test.py` (daily life of a PC), `places_test.py` (three screens on a PC), `screens_test.py` (the sums behind that), `pxe_test.py` (starting PCs and Macs), `network_test.sh` (the office card), `install_test.sh`, `boot_test.sh` + `windows_sees.ps1` (a complete start in a virtual PC on a test machine, and what Windows then gets), `grow_test.sh` |
 
 ## Using it
 
@@ -47,16 +47,16 @@ language of openHAB (NL / FR / EN).
   (everything is still open in Windows); after 30 minutes the PC sleeps, and a key, the mouse or *Aanzetten* wakes it. A PC
   that logs in by itself connects again without a question. Per PC: both times, and whether a new login is needed. A
   recording microphone (a call) or a busy USB stick counts as somebody being there.
+- **Several screens**: tab *Schermen* of a PC shows them as boxes; drag each one to where it really stands (or use the arrow keys). Per screen: use it
+  or not, main screen (taskbar and login), resolution, size of text and buttons, rotation. *Toon nummers* puts the number on every screen.
+  *Opslaan en toepassen* connects again at once; everything stays open in Windows. *Automatisch* puts them next to each other again.
+- **Does it wake up?** *Status* → *Slapen en wekken testen*: the PC sleeps, openHAB sends its wake signal after 45 seconds, and if that does not
+  work the PC's own clock wakes it after 2.5 minutes. *Onderdelen* then says which of the two it was, and shows the BIOS, the network card,
+  sound, camera and card reader that Linux found.
 - **Screen**: button *Scherm* shows what is on the PC's screens, in the browser (noVNC). First only watching; *Muis en
   toetsenbord overnemen* takes over. Whoever sits at the PC sees a strip at the top as long as somebody watches. What is
   copied in Windows does not come along. It runs over openHAB's SSH connection: the PC has no open port for it.
 - **SSH**: a terminal in the page, and a box for one command. openHAB logs in with its own key; the PCs have no password.
-
-### Automations
-
-Every PC is a thing `thinclient:client:server:<mac>` with channels `power`, `state`, `connected`, `command`, `message`,
-`load`, `memory`, `temperature`, `started`, and a trigger `event` (`STARTING STARTED CONNECTED DISCONNECTED LOGIN_FAILED
-ASLEEP AWAKE OFF`). The server has `online-count`, `connected-count` and the trigger `NEW_PC`. *Maak ook items* makes the items at once.
 
 ### An iMac
 
@@ -68,6 +68,12 @@ Macs with an Intel processor from before the T2 chip can start from the network 
   `sudo bless --netboot --server bsdp://<that address>`. Back to macOS: hold Option at the start and choose the disk.
 
 Macs with a T2 or Apple chip cannot do this. Tried with an imitated iMac18,2 (`pxe_test.py`), not on many real ones.
+
+### Automations
+
+Every PC is a thing `thinclient:client:server:<mac>` with channels `power`, `state`, `connected`, `command`, `message`,
+`load`, `memory`, `temperature`, `started`, and a trigger `event` (`STARTING STARTED CONNECTED DISCONNECTED LOGIN_FAILED
+ASLEEP AWAKE OFF`). The server has `online-count`, `connected-count` and the trigger `NEW_PC`. *Maak ook items* makes the items at once.
 
 Rule actions (UI rules, or in a script):
 

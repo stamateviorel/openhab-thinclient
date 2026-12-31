@@ -30,6 +30,8 @@ me = lambda: next((c for c in api("GET")[1]["clients"] if c["config"]["mac"] == 
 def clean():
     for t in http("GET", "/rest/things", headers=A)[1]:
         if t["UID"].startswith("thinclient:"): http("DELETE", "/rest/things/" + t["UID"] + "?force=true", headers=A)
+    for i in http("GET", "/rest/items?tags=ThinClientItem", headers=A)[1]:  # left by a run that was stopped
+        if i["name"].startswith("ThinClient_Test_Een"): http("DELETE", "/rest/items/" + i["name"], headers=A)
     until(lambda: not api("GET")[1]["server"]["exists"])
 clean()
 addr = api("GET")[1]["server"]["addresses"][0].split()[0]
@@ -66,10 +68,10 @@ if "no thin client image" in t:
 token = re.search(r"nn\.token=(\S+)", t)[1]
 check("start script", all(x in t for x in ("vmlinuz", "root.squashfs", "nn.mac=" + MAC, "shim ")), t)
 check("state: starting", me()["state"] == "starting")
-P = {"X-Start-Token": token}
-st = lambda m=MAC, h=P: http("GET", "/thinclient-boot/settings?mac=" + m, headers=h)
 mac_ = http("GET", f"/thinclient-boot/boot.ipxe?mac={MAC.replace(':', '-')}&model=iMac18,2&serial=S1&n=0", raw=True)[1].decode()
 check("a Mac starts without the Secure Boot helper", "vmlinuz" in mac_ and "shim" not in mac_ and mac_.rstrip().endswith("boot"), mac_)
+P = {"X-Start-Token": token}
+st = lambda m=MAC, h=P: http("GET", "/thinclient-boot/settings?mac=" + m, headers=h)
 code, v = st()
 check("PC gets its settings", code == 200 and v["password"] == "ge heim|1" and v["name"] == "test-een" and v["sshKey"].startswith("ecdsa-sha2-"), v)
 check("not without its token", st(h={"X-Start-Token": "x"})[0] == 403 and st(m="02:00:00:aa:bb:02")[0] == 403)
@@ -94,12 +96,23 @@ check("and gets it", w["windows"] == [{"name": "Bureau é", "host": "192.0.2.11"
 check("its own time for the screens, sleep after 30 minutes and a new login by default", (w["screenOffMinutes"], w["sleepMinutes"], w["loginAfterScreenOff"]) == (7, 30, True), w)
 api("PUT", "/clients/" + me()["id"], {"label": "Test 2", "config": {"chooseWindows": False}})
 check("no list for a PC that may not choose", until(lambda: st()[1].get("windows") == []))
+edit = lambda **k: api("PUT", "/clients/" + me()["id"], {"label": "Test 2", "config": k})[0]
+LAYOUT = [{"id": "DP-1", "x": 0, "y": 0, "mode": "1920x1080", "scale": 125, "rotate": "left", "main": True, "on": True}, {"id": "eDP-1", "x": 864, "y": 0, "main": False, "on": False}]
+h = rep()[1]["settings"]
+check("places of the screens saved", edit(layout=json.dumps(LAYOUT)) == 200 and json.loads(until(lambda: me()["config"]["layout"])) == LAYOUT, me()["config"])
+check("and the PC gets them", until(lambda: rep()[1]["settings"] != h) and json.loads(st()[1]["layout"]) == LAYOUT)
+check("other settings leave them alone", edit(screens="all") == 200 and json.loads(me()["config"]["layout"]) == LAYOUT)
+check("bad places refused", all(edit(layout=x if isinstance(x, str) else json.dumps(x)) == 400 for x in ("{", "[1]", '"x"', [{"x": 1}], [{"id": "a b"}], [{"id": "A", "mode": "big"}], [{"id": "A", "scale": 5}], [{"id": "A", "rotate": "up"}], [{"id": "A", "main": True}, {"id": "B", "main": True}], [{"id": "A"}] * 2, [{"id": f"A{i}"} for i in range(9)], [{"id": "A", "x": 99999}])))
+check("no places again", edit(layout="[]") == 200 and until(lambda: me()["config"]["layout"] == "") is True)
+rep(monitors=[{"n": 1, "id": "DP-1"}], hw={"net": "e1000e +"})
 rep(state="asleep")
+check("screens and hardware stay visible while it sleeps", me()["report"]["monitors"] == [{"n": 1, "id": "DP-1"}] and me()["report"]["hw"] == {"net": "e1000e +"}, me()["report"])
 check("asleep is no fault for rules that watch the Things", me()["status"] == "ONLINE"); check("asleep", me()["state"] == "asleep" and until(lambda: state("ThinClient_Test_Een_Power") == "OFF" or state("ThinClient_Test_Een_State") == "asleep"))
 time.sleep(45); check("still asleep after a silence", me()["state"] == "asleep")
 rep(); check("awake again", me()["state"] == "login" and me()["status"] == "ONLINE" and [e["event"] for e in api("GET")[1]["events"][:2]] == ["AWAKE", "ASLEEP"], api("GET")[1]["events"][:3])
 check("wake", api("POST", f"/clients/{me()['id']}/action", {"action": "wake"})[0] == 200)
 check("unknown action refused", api("POST", f"/clients/{me()['id']}/action", {"action": "format"})[0] == 400)
+check("no sleep test or numbers on a PC that is not there", all(api("POST", f"/clients/{me()['id']}/action", {"action": a})[0] == 502 for a in ("sleeptest", "numbers")))
 check("command on a PC that is not there gives a clear answer", api("POST", f"/clients/{me()['id']}/command", {"command": "id"})[0] == 502)
 rep(state="off")
 check("off, and that is no fault either", me()["state"] == "off" and me()["status"] == "ONLINE")

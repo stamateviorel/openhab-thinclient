@@ -5,6 +5,7 @@ import glob, json, os, pwd, re, signal, socket, subprocess, sys, time, urllib.re
 RUN = "/run/thinclient/"
 SESSION = RUN + "session/"  # the screen's own folder: read here, never written by root
 EVERY = 15
+ALARM = 150  # sleep test: openHAB sends its wake signals 45 to 75 seconds after the start
 
 
 def one(path, default=""):
@@ -90,9 +91,56 @@ def temperature():
 def state():
     try:
         s = json.loads(one(SESSION + "state"))
-        return {k: str(s.get(k, ""))[:100] for k in ("state", "detail", "screens", "windows")}
+        # the screen's own folder is not root's: only what openHAB expects, and not too much of it
+        m = s.get("monitors")
+        return {**{k: str(s.get(k, ""))[:100] for k in ("state", "detail", "screens", "windows")}, "monitors": m[:8] if isinstance(m, list) else []}
     except (ValueError, AttributeError):
         return {"state": "ready", "detail": "", "screens": "", "windows": ""}
+
+
+def cards():
+    """The wired network cards."""
+    return [p.split("/")[4] for p in glob.glob("/sys/class/net/*/device") if one(os.path.dirname(p) + "/type") == "1"]
+
+
+def tool(*a):
+    try:
+        return subprocess.run(a, capture_output=True, text=True, timeout=10, check=False).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def wakeable():
+    """Before the PC sleeps or goes off: the network card has to stay awake for a wake signal. Energy-Efficient Ethernet off, some cards
+    (Intel's in Dells) miss the signal with it."""
+    for n in cards():
+        tool("ethtool", "-s", n, "wol", "g")
+        tool("ethtool", "--set-eee", n, "eee", "off")
+        try:
+            with open(f"/sys/class/net/{n}/device/power/wakeup", "w") as f:
+                f.write("enabled")
+        except OSError:
+            pass
+
+
+def hardware():
+    """What openHAB shows about this PC, to find out from a distance why something does not work."""
+    net = []
+    for n in cards():
+        w = re.search(r"^\s*Wake-on: (\S+)", tool("ethtool", n), re.M)
+        armed = bool(w) and "g" in w[1] and one(f"/sys/class/net/{n}/device/power/wakeup") == "enabled"
+        net.append(os.path.basename(os.path.realpath(f"/sys/class/net/{n}/device/driver")) + (" +" if armed else " -"))
+    usb = [one(p) for p in glob.glob("/sys/bus/usb/devices/*/bInterfaceClass")]
+    sleeps = re.search(r"\[(\w+)\]", one("/sys/power/mem_sleep"))
+    return {"bios": one("/sys/class/dmi/id/bios_version")[:40], "net": ", ".join(net)[:60], "sleep": sleeps[1] if sleeps else "",
+            "sound": ", ".join(re.findall(r"\]: .*? - (.+)", one("/proc/asound/cards")))[:120],
+            "camera": ", ".join(sorted({one(p) for p in glob.glob("/sys/class/video4linux/video*/name")}))[:120],
+            "reader": "0b" in usb, "graphics": ", ".join(sorted({os.path.basename(os.path.realpath(p)) for p in glob.glob("/sys/class/drm/card*/device/driver")}))[:60]}
+
+
+def woken(s):
+    """What ended the sleep test, from the seconds slept: before openHAB's first signal it was something else (a mouse that moved)."""
+    return "none" if s < 1 else "early" if s < 40 else "network" if s < ALARM - 15 else "clock"
 
 
 def gone():
@@ -105,6 +153,7 @@ def main():
              "image": one("/etc/thinclient-version"),
              "model": (one("/sys/class/dmi/id/sys_vendor") + " " + one("/sys/class/dmi/id/product_name")).strip()}
     cpu, have, last, sent, fails, asked = Cpu(), None, None, 0.0, 0, False
+    hw, looked, tried = {}, -100.0, None
     slept = one(SESSION + "power")  # an old request: not again when only the agent starts again
 
     def stop(*_):
@@ -113,6 +162,8 @@ def main():
             call("/report", {**fixed, "state": "off"})
         except (OSError, ValueError):
             pass
+        if tool("systemctl", "is-system-running").strip() == "stopping":
+            wakeable()
         os._exit(0)
 
     def fetch(*_):
@@ -127,17 +178,27 @@ def main():
         if power in ("reboot", "poweroff") and not asked:
             asked = True
             subprocess.run(["systemctl", "--no-block", power], check=False)
-        if power.startswith("suspend") and power != slept:
+        test = os.path.exists(RUN + "sleeptest")
+        if power.startswith("suspend") and power != slept or test:
             slept = power  # every request has its own number
             try:
                 call("/report", {**fixed, "state": "asleep"})
             except (OSError, ValueError):
                 pass
             print("sleep", flush=True)
+            wakeable()
+            if test:
+                os.unlink(RUN + "sleeptest")
+                tool("rtcwake", "-m", "no", "-s", str(ALARM))  # the PC's own clock wakes it if the network does not
             before, until = gone(), time.monotonic() + 30
             subprocess.run(["systemctl", "suspend"], check=False)  # comes back before the PC sleeps
             while time.monotonic() < until and gone() - before < 1:
                 time.sleep(0.2)  # no report now: openHAB would think the PC is awake
+            if test:
+                s = round(gone() - before)
+                tried = {"at": int(time.time() * 1000), "slept": s, "by": woken(s)}
+                tool("rtcwake", "-m", "disable")
+                print("sleep test:", tried, flush=True)
             last = None
         now = state()
         if have is None or now != last or time.monotonic() - sent >= EVERY:
@@ -147,7 +208,9 @@ def main():
                     have = s.get("hash")
                     apply(s)
                     print("settings received", flush=True)
-                r = call("/report", {**fixed, **now, "uptime": int(float(one("/proc/uptime", "0").split()[0])),
+                if time.monotonic() - looked > 60:
+                    hw, looked = hardware(), time.monotonic()
+                r = call("/report", {**fixed, **now, "hw": hw, **({"sleepTest": tried} if tried else {}), "uptime": int(float(one("/proc/uptime", "0").split()[0])),
                                      "load": cpu.load(), "memory": memory(), "temperature": temperature()})
                 last, sent, fails = now, time.monotonic(), 0
                 if r.get("settings") != have:

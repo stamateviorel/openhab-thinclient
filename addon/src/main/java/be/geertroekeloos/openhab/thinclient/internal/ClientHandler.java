@@ -132,6 +132,11 @@ public class ClientHandler extends BaseThingHandler {
     /** Returns the fingerprint of the current settings, so the PC fetches them again after a change. */
     String report(JsonObject r, String from) {
         last = Instant.now();
+        for (String k : List.of("monitors", "hw", "sleepTest")) { // still worth seeing when the PC is off or asleep
+            if (!r.has(k) && report.has(k)) {
+                r.add(k, report.get(k));
+            }
+        }
         report = r;
         ip = from;
         String key = text(r, "hostKey");
@@ -261,19 +266,34 @@ public class ClientHandler extends BaseThingHandler {
     /** wake, reboot, shutdown, reconnect, disconnect or message. */
     public void act(String what, String text) throws IOException {
         switch (what) {
-            case "wake" -> {
-                ServerHandler s = service.server();
-                String m = mac;
-                if (s == null || m == null) {
-                    throw new IOException("the boot server is not running");
+            case "wake" -> sendWake();
+            case "reboot", "shutdown", "reconnect", "disconnect", "numbers" -> tool(what);
+            case "sleeptest" -> {
+                tool(what);
+                // the PC sleeps now; its own clock wakes it after 150 s when none of these does
+                for (int after : new int[] { 45, 60, 75 }) {
+                    scheduler.schedule(() -> {
+                        try {
+                            sendWake();
+                        } catch (IOException e) {
+                            logger.warn("{}: no wake signal for the sleep test: {}", getThing().getLabel(), e.getMessage());
+                        }
+                    }, after, TimeUnit.SECONDS);
                 }
-                ProxyDhcpServer.wake(s.officeAddress(), m);
             }
-            case "reboot", "shutdown", "reconnect", "disconnect" -> tool(what);
             case "message" -> tool("message " + HexFormat.of().formatHex(text.getBytes(StandardCharsets.UTF_8)));
             default -> throw new IllegalArgumentException("unknown action '" + what + "'");
         }
         service.event(getThing().getUID().getId(), getThing().getLabel(), "ACTION", what);
+    }
+
+    private void sendWake() throws IOException {
+        ServerHandler s = service.server();
+        String m = mac;
+        if (s == null || m == null) {
+            throw new IOException("the boot server is not running");
+        }
+        ProxyDhcpServer.wake(s.officeAddress(), m);
     }
 
     private void tool(String arguments) throws IOException {

@@ -5,6 +5,7 @@ user                  asks user and password; words = [user, password, Windows P
 choices, chosen       [[Windows PC, its user], ...] to choose from, and which one is shown; its number is printed too
 busy                  something is going on    seconds  presses the main button by itself after this time
 language              of the date under the clock
+number, at            a big number for a moment, in the corner of the screen that starts at this place
 message               lies over Windows and leaves the keyboard there; with strip it is one small line at the top"""
 import json, os, sys, time
 os.environ["NO_AT_BRIDGE"] = "1"  # nobody listens there
@@ -23,7 +24,7 @@ DATE = {  # the image has no locales
            "January February March April May June July August September October November December")}
 o = json.loads(sys.argv[1])
 message, strip = o.get("message"), o.get("strip")
-Gdk.set_program_class("Thinclient-strip" if strip else "Thinclient-message" if message else "Thinclient-window")  # openbox knows our windows by it
+Gdk.set_program_class("Thinclient-strip" if strip else "Thinclient-number" if o.get("number") else "Thinclient-message" if message else "Thinclient-window")  # openbox knows our windows by it
 css = Gtk.CssProvider()
 css.load_from_path(HOME + "look.css")
 Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_USER)
@@ -63,7 +64,10 @@ def button(word, code, box, main=False):
 end.code, entries, chooser, main, buttons = 1, [], None, None, o.get("buttons", [])
 if message:
     row = Gtk.Box(spacing=16)
-    if not strip:
+    if o.get("number"):
+        label(str(o["number"]), "number", row)
+        GLib.timeout_add(6000, lambda: end(0))
+    elif not strip:
         row.pack_start(Gtk.Image(file=HOME + "mark.png", valign=Gtk.Align.START), False, False, 0)
     label(o.get("text", ""), "text", row).set_valign(Gtk.Align.CENTER)
     page.pack_start(row, True, True, 0)
@@ -142,6 +146,8 @@ if main:
 if entries:
     entries[1 if o["user"] else 0].grab_focus()
 top.connect("delete-event", lambda *_: True)
+if o.get("at"):
+    top.move(o["at"][0] + 40, o["at"][1] + 40)
 if message:
     top.set_focus_on_map(False)  # who is typing goes on typing
     top.set_keep_above(True)
