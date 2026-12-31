@@ -62,6 +62,8 @@ act("disconnect"); state(("login", "ended")); type_("geheim1"); check("the next 
 save(autoLogin=True, password="geheim1"); check("nobody there, logs in by itself: waits in the dark", state(("ready", ""), 110) and not pid()); time.sleep(12); check("and does not connect without anyone", me()["state"] == "ready" and not pid())
 x("mousemove 300 300", "mousemove 310 310"); check("someone is back: straight into Windows", state(("connected", "")))
 save(loginAfterScreenOff=False); time.sleep(85); check("without a new login the connection stays", me()["state"] == "connected")
+box("""echo '{"adapter": "Intel", "on": true}' > /run/thinclient/bluetooth.json"""); api("POST", f"/clients/{ID}/action", {"action": "bluetooth", "text": "pair F0:F1:F2:F3:F4:01"})
+check("a Bluetooth request reaches the PC", box("cat /run/thinclient/bluetooth.ask").split()[1:] == ["pair", "F0:F1:F2:F3:F4:01"] and until(lambda: me()["report"].get("bluetooth", {}).get("adapter") == "Intel"))
 p = pid(); api("POST", f"/clients/{ID}/action", {"action": "message", "text": "Even opslaan: Windows herstart om 17 uur."}); time.sleep(6)
 check("a message appears and Windows stays open under it", "window" in box("ps -eo args | grep thinclient/windo[w]") and me()["state"] == "connected" and pid() == p)
 check("the session never crashed", "Traceback" not in box("cat /w/pc-session.log"))

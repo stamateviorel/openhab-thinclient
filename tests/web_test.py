@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Walks the management page in a real browser: ./web_test.py <openHAB url> <chrome> <admin user> <password> <folder for pictures>
-Only for a throwaway openHAB. LIST=anna, PC=<label>, SCREEN=<label> and PLACES=<label> <mac> do only the start list, the SSH window or the screen. Standard library only (a small WebSocket client for Chrome's debugging port)."""
-import base64, json, os, socket, struct, subprocess, sys, tempfile, time, urllib.request
+Only for a throwaway openHAB. LIST=anna, PC=<label>, SCREEN=<label>, PLACES=<label> <mac> and BLUETOOTH=<label> <mac> do only the start list, the SSH window, the screen, or a tab. Standard library only (a small WebSocket client for Chrome's debugging port)."""
+import base64, json, os, socket, struct, subprocess, sys, tempfile, time, urllib.error, urllib.request
 URL, CHROME, USER, PASSWORD, OUT = sys.argv[1:6]
 os.makedirs(OUT, exist_ok=True)
 bad = 0
@@ -126,8 +126,31 @@ try:
         p.press("[...document.querySelectorAll('.scr')].find(b => b.querySelector('b').textContent === '2')"); time.sleep(.2); p.js("[...document.querySelectorAll('#side form .tick')].find(l => l.textContent.startsWith('Dit scherm')).querySelector('input').click()"); check("one switched off: it goes from the board and stays reachable", p.until("document.querySelectorAll('.scr').length === 2 && " + side + ".innerText.includes('Niet gebruikt')")); p.picture("places-4"); p.click("Annuleren", side)
         p.size(390, 800, True); time.sleep(.5); check("fits on a phone", p.js("document.documentElement.scrollWidth <= innerWidth && document.querySelectorAll('.scr').length === 3")); p.picture("places-5"); p.size(1280, 860)
         p.click("Automatisch", side); p.until("document.querySelector('#ask[open]')"); p.click("Automatisch", "document.querySelector('#ask')"); end = time.time() + 12
-        while (left := http("/thinclient-boot/settings?mac=" + mac, None, token)["layout"]) and time.time() < end: time.sleep(.3)
+        def layout():
+            try: return http("/thinclient-boot/settings?mac=" + mac, None, token)["layout"]
+            except urllib.error.HTTPError: return "refused"  # right after a change, for a moment; a PC asks again too
+        while (left := layout()) and time.time() < end: time.sleep(.3)
         check("automatic again", not left and p.until("document.querySelectorAll('.scr').length === 3 && !document.querySelector('#ask[open]')"), left + p.js(side + ".innerText + document.querySelector('#toast').textContent")); p.picture("places-6")
+        log = [l for l in p.log if "favicon" not in l and "/action" not in l]; check("no errors in the browser", not log, log); print("RESULT:", "all good" if not bad else f"{bad} wrong"); sys.exit(bool(bad))
+    if os.environ.get("BLUETOOTH"):  # the tab Bluetooth; the test itself plays the PC
+        import re
+        label, mac = os.environ["BLUETOOTH"].rsplit(" ", 1); side = "document.querySelector('#side')"; row = "[...document.querySelectorAll('#list .pc')].find(r => r.querySelector('.c-name').textContent === " + json.dumps(label) + ")"
+        send = lambda path, d=None, h={}: urllib.request.urlopen(urllib.request.Request(URL + path, data=d and json.dumps(d).encode(), headers=h), timeout=9).read().decode()
+        token = {"Content-Type": "application/json", "X-Start-Token": re.search(r"nn\.token=(\S+)", send(f"/thinclient-boot/boot.ipxe?mac={mac.replace(':', '-')}&model=NUC&serial=1&n=0"))[1]}
+        tell = lambda **b: send("/thinclient-boot/report?mac=" + mac, {"state": "login", "hostKey": "ecdsa-sha2-nistp256 AAAA", "screens": "1", "model": "NUC", "uptime": 60, "load": 5, "memory": 20, "hw": {"net": "igc +", "sound": "HDA", "camera": "", "reader": False, "graphics": "i915"}, **({} if b.get("old") else {"bluetooth": b})}, token)
+        says = lambda *t: p.until(" && ".join(side + ".innerText.includes(" + json.dumps(x) + ")" for x in t)); seen = lambda: p.js(side + ".innerText")
+        mouse = {"address": "F0:F1:F2:F3:F4:01", "name": "MX <b>Test</b>", "kind": "mouse", "connected": True, "battery": 80}; head = {"address": "00:AA:01:02:00:02", "name": "Zone Test", "kind": "headset", "connected": False}
+        tell(old=True); p.until(row); p.press(row); p.until(side + ".innerText.includes('NUC')"); p.click("Bluetooth", side); check("an image from before Bluetooth: says so", says("vorige image"), seen())
+        check("five tabs fit", p.js("(t => t.length === 5 && t.every(b => b.getBoundingClientRect().right <= innerWidth && b.scrollWidth <= b.clientWidth + 1))([...document.querySelectorAll('#side .prop-tabs button')])")); p.picture("bt-0")
+        tell(adapter=""); check("no Bluetooth in the PC: says so", says("heeft geen Bluetooth", "USB-ontvanger"), seen()); p.picture("bt-1")
+        tell(adapter="Intel", on=True, searching=False, devices=[], found=[]); check("nothing paired yet, and how to", says("Nog niets", "koppelstand"), seen())
+        p.click("Zoeken", side); check("honest when the PC does not answer", p.until("document.querySelector('#toast').textContent.trim() !== ''")); print("     ", p.js("document.querySelector('#toast').textContent"))
+        tell(adapter="Intel", on=True, searching=True, devices=[head], found=[mouse]); check("searching, with what was found", says("Zoekt", "MX <b>Test</b>", "Zone Test", "Muis", "Headset", "Koppelen", "Verbinden", "Stoppen"), seen()); check("a name is never HTML", not p.js("[...document.querySelectorAll('#side b')].some(b => b.textContent === 'Test')")); p.picture("bt-2")
+        tell(adapter="Intel", on=True, searching=False, devices=[], found=[mouse], note={"what": "code", "name": "Keys", "code": "012345"}); check("the code for a keyboard, and nothing else can be pressed", says("Typ op Keys: 012345") and p.js("[...document.querySelectorAll('#side .bluetooth button')].every(b => b.disabled)"), seen())
+        tell(adapter="Intel", on=True, searching=False, devices=[mouse, head], found=[]); check("paired, connected, battery", says("80", "verbonden"), seen()); p.picture("bt-3")
+        p.press("[...document.querySelectorAll('#side .devices button')].find(b => b.textContent === 'Verwijderen')"); check("asks before removing", p.until("document.querySelector('#ask[open]')?.innerText.includes('MX <b>Test</b>')")); p.picture("bt-4"); p.click("Annuleren", "document.querySelector('#ask')")
+        p.click("Status", side); check("Status says that there is Bluetooth", p.until(side + ".innerText.includes('Bluetooth') && " + side + ".innerText.includes('Intel')"), seen()); p.click("Bluetooth", side)
+        p.size(390, 800, True); time.sleep(.5); check("fits on a phone", p.js("document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('#side button')].every(b => b.getBoundingClientRect().right <= innerWidth)")); p.picture("bt-5"); p.size(1280, 860)
         log = [l for l in p.log if "favicon" not in l and "/action" not in l]; check("no errors in the browser", not log, log); print("RESULT:", "all good" if not bad else f"{bad} wrong"); sys.exit(bool(bad))
     if os.environ.get("SCREEN"):  # only the screen of a PC that is really on (see pc_start.sh), at its login window
         row = "[...document.querySelectorAll('#list .pc')].find(r => r.querySelector('.c-name').textContent === " + json.dumps(os.environ["SCREEN"]) + ")"
@@ -208,7 +231,7 @@ try:
     p.click_link("Logboek"); check("asks before throwing changes away", p.until("document.querySelector('#ask[open]')")); p.click("Annuleren", "document.querySelector('#ask')"); check("and keeps them", p.js("document.querySelector('[name=rdpHost]').value") == "192.0.2.21")
     p.click("Opslaan", side); check("edited", p.until(row + ".querySelector('.c-windows').textContent === 'Tweede'"), p.js(row + ".innerText"))
     check("saved password is not shown, only that it is there", p.until("document.querySelector('[name=password]').value === '' && document.querySelector('#clientForm').innerText.includes('Bewaard')"))
-    p.click("Geschiedenis", side); check("history of this PC", p.until("document.querySelector('#side .events')?.innerText.includes('is verbonden met Windows')"))
+    p.click("Verloop", side); check("history of this PC", p.until("document.querySelector('#side .events')?.innerText.includes('is verbonden met Windows')"))
     p.click_link("Logboek"); check("the log", p.until("!document.querySelector('#log-view').hidden && document.querySelector('#log-view').innerText.includes('nieuwe pc gezien')")); p.picture("11-log"); p.click_link("Pc's")
     p.js("(() => { const f = document.querySelector('#find'); f.value = 'zzz'; f.dispatchEvent(new Event('input')); })()"); check("find", p.until("!document.querySelector('#list .pc')")); p.js("(() => { const f = document.querySelector('#find'); f.value = '0.2.21'; f.dispatchEvent(new Event('input')); })()"); check("finds it by its address", p.until("document.querySelector('#list .pc')"))
     p.size(390, 800, True); p.picture("9-phone"); check("no sideways scrolling on a phone", p.js("document.documentElement.scrollWidth <= innerWidth"), p.js("document.documentElement.scrollWidth")); p.size(1280, 860)
