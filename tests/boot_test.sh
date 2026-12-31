@@ -3,6 +3,7 @@
 # Software emulation on purpose, never -enable-kvm: a 7.3 kernel under nested KVM crashed the whole test machine.
 # thread=single: with thread=multi this qemu (7.2) crashes 1 kernel start in 4 ("int3"), the old kernel as often as the new one (120 starts).
 # CARD=VGA: one screen, but it still has its picture after sleeping (virtio-vga, with two screens, loses it).
+# MACFILE=mac.efi: starts as an iMac18,2, without Secure Boot, with that start file. CARD=virtio-vga,max_outputs=3: three screens.
 # It is slow: count on 3 to 5 minutes for a start. Needs ~3 GB of memory there.
 #   prepare                     installs qemu there (and remembers exactly what was new)
 #   start <openHAB port>        switches the PC on     |   shot <file.png> [0|1]   |   key <qemu key names…>
@@ -32,15 +33,16 @@ case "${1:-}" in
       truncate -s 64M $D/stick.img; /sbin/mkfs.vfat -n WERFSTICK $D/stick.img >/dev/null; echo 'van de stick' > $D/t.txt; mcopy -o -i $D/stick.img $D/t.txt ::test.txt" ;;
   start)
     $E 'free -m | sed -n 2p; mkdir -p /var/tmp/nn-boot/tftp'
-    for f in snponly-shim.efi snponly.efi; do curl -sf "http://127.0.0.1:$2/thinclient-boot/file/$f" | $E "cat > $D/tftp/$f"; done
+    for f in snponly-shim.efi snponly.efi ${MACFILE:-}; do curl -sf "http://127.0.0.1:$2/thinclient-boot/file/$f" | $E "cat > $D/tftp/$f"; done
     curl -sf "http://127.0.0.1:$2/thinclient-boot/autoexec.ipxe" | $E "cat > $D/tftp/autoexec.ipxe"
     pgrep -f "[R] 8080:127.0.0.1:$2" >/dev/null || $E -f -N -o ExitOnForwardFailure=yes -R "8080:127.0.0.1:$2"
-    $E "cp /usr/share/OVMF/OVMF_VARS_4M.ms.fd $D/vars.fd; card=; [ -d $D/nss ] && card='-device ccid-card-emulated,backend=certificates,db=sql:$D/nss,cert1=id-cert,cert2=signing-cert,cert3=encryption-cert'
+    code=OVMF_CODE_4M.ms.fd vars=OVMF_VARS_4M.ms.fd who=; if [ -n "${MACFILE:-}" ]; then code=OVMF_CODE_4M.fd vars=OVMF_VARS_4M.fd who="-smbios 'type=1,manufacturer=Apple Inc.,product=iMac18,,2'"; fi
+    $E "cp /usr/share/OVMF/$vars $D/vars.fd; card=; [ -d $D/nss ] && card='-device ccid-card-emulated,backend=certificates,db=sql:$D/nss,cert1=id-cert,cert2=signing-cert,cert3=encryption-cert'
       qemu-system-x86_64 -name nn-boot -accel tcg,thread=single,tb-size=1024 -cpu max -smp 2 -m 3072 -machine q35,smm=on \
-      -global driver=cfi.pflash01,property=secure,value=on -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.ms.fd -drive if=pflash,format=raw,unit=1,file=$D/vars.fd \
+      -global driver=cfi.pflash01,property=secure,value=on -drive if=pflash,format=raw,unit=0,readonly=on,file=/usr/share/OVMF/$code -drive if=pflash,format=raw,unit=1,file=$D/vars.fd \
       -device ${CARD:-virtio-vga,max_outputs=2},id=gpu -display none -audiodev wav,id=a,path=$D/sound.wav -device intel-hda -device hda-duplex,audiodev=a \
-      -device qemu-xhci,id=x -device usb-tablet -device usb-ccid \$card -serial file:$D/serial \
-      -netdev user,id=n,tftp=$D/tftp,bootfile=snponly-shim.efi,hostfwd=tcp:127.0.0.1:2222-:22 -device virtio-net-pci,netdev=n,mac=$MAC,romfile=,bootindex=1 \
+      $who -device qemu-xhci,id=x -device usb-tablet -device usb-ccid \$card -serial file:$D/serial \
+      -netdev user,id=n,tftp=$D/tftp,bootfile=${MACFILE:-snponly-shim.efi},hostfwd=tcp:127.0.0.1:2222-:22 -device virtio-net-pci,netdev=n,mac=$MAC,romfile=,bootindex=1 \
       -qmp unix:$D/qmp,server,nowait -daemonize; echo started" ;;
   openhab)
     gw=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.Gateway}} {{end}}' "$2" | cut -d' ' -f1)

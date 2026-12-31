@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Three screens on a PC, placed from openHAB, with the image running as in pc_start.sh and SCREENS=1: ./places_test.py <openHAB url> <file with admin token> <container> <mac> [folder for pictures]"""
+"""Three screens on a PC, placed from openHAB, with the image just started as in pc_start.sh and SCREENS=1 (its virtual screens cannot be unplugged again, so start it anew for every run): ./places_test.py <openHAB url> <file with admin token> <container> <mac> [folder for pictures]"""
 import json, re, subprocess, sys, time, urllib.request
 URL, KEY, BOX, MAC = sys.argv[1], open(sys.argv[2]).read().strip(), sys.argv[3], sys.argv[4]; OUT = sys.argv[5] if len(sys.argv) > 5 else None
 ID = MAC.replace(":", ""); bad = 0
@@ -48,5 +48,13 @@ new = {"DUMMY0": (True, 0, 1080, 1920, 1080), "DUMMY1": (False, 1920, 1080, 1920
 check("after 'apply' one stands above the other", until(lambda: real() == new and box("pgrep xfreerdp3") not in ("", pid) and me()["state"] == "connected"), real()); check("and Windows again over all of it", until(lambda: win("thinclient-rdp") == (0, 0, 3840, 2160)), win("thinclient-rdp"))
 order = box("xrandr --listactivemonitors"); check("the main one is named to FreeRDP", re.search(r"^ *\d+: \+\*?DUMMY0|^ *\d+: \+\*DUMMY0", order, re.M), order)
 save(screens="first"); act("reconnect"); check("only the main screen", until(lambda: list(real()) == ["DUMMY0"] and me()["state"] == "connected"), real())
-save(screens="all", layout=""); act("disconnect"); check("the session never crashed", "Traceback" not in box("true") and "Traceback" not in subprocess.run(["docker", "exec", BOX, "cat", "/w/pc-session.log"], capture_output=True, text=True).stdout)
+save(screens="all", layout=""); act("disconnect"); until(lambda: me()["state"] == "login")
+three = {"DUMMY0": (True, 0, 0, 1920, 1080), "DUMMY1": (False, 1920, 0, 1920, 1080), "DUMMY2": (False, 3840, 0, 1920, 1080)}
+check("all three again on the login screen", until(lambda: real() == three), real())
+# this driver cannot turn a screen: then everything has to come on without that, and Windows too
+place(("DUMMY0", 0, 0, {"main": True}), ("DUMMY1", 1920, 0, {"rotate": "left"}), ("DUMMY2", 3000, 0)); check("a wish the graphics card refuses: the screens stand all the same", until(lambda: real() == three), real())
+place(("DUMMY1", 0, 0), ("DUMMY0", 1920, 100, {"main": True, "mode": "640x480"}), ("DUMMY2", 2560, 0)); check("a small main screen between two others", until(lambda: real() == {"DUMMY0": (True, 1920, 100, 640, 480), "DUMMY1": (False, 0, 0, 1920, 1080), "DUMMY2": (False, 2560, 0, 1920, 1080)}), real())
+time.sleep(2.5); g = win("Thin client"); check("with the login window on it", g and 1920 <= g[0] and g[0] + g[2] <= 2560 and 100 <= g[1] < 580, g); picture("three-small"); save(layout=""); until(lambda: real() == three)
+box("xrandr --addmode DUMMY3 1920x1080; xrandr --output DUMMY3 --mode 1920x1080 --pos 0x1500"); check("one switched on later joins on the login screen too", until(lambda: real() == {**three, "DUMMY3": (False, 5760, 0, 1920, 1080)}), real())
+time.sleep(1); check("with a login window that works", bool(win("Thin client")) and me()["state"] == "login"); check("the session never crashed", "Traceback" not in box("true") and "Traceback" not in subprocess.run(["docker", "exec", BOX, "cat", "/w/pc-session.log"], capture_output=True, text=True).stdout)
 print("RESULT:", "all good" if not bad else f"{bad} wrong"); sys.exit(bool(bad))

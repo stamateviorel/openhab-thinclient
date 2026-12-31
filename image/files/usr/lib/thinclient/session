@@ -208,15 +208,16 @@ def arrange():
         if len(Screens.plugged(all_)) >= len(plugged) or time.monotonic() - rest.lit > 5:
             break
         time.sleep(0.5)
-    arranged, use = wanted(), Screens.plan(all_, *wanted())
+    arranged, use, plain = wanted(), Screens.plan(all_, *wanted()), 0
     for again in (True, False):
-        if use:
+        while use:
             r = subprocess.run(Screens.command(all_, use), capture_output=True, text=True, check=False)
-            if r.returncode:
-                print("xrandr:", r.stderr.strip()[:300], flush=True)
-                if any(r["scale"] != 100 for r in use):  # this graphics card cannot make things bigger: better small than dark
-                    use = Screens.plan(all_, *arranged, plain=True)
-                    run(*Screens.command(all_, use))
+            if not r.returncode or plain > 2:
+                break
+            # one thing this graphics card cannot do and xrandr does nothing at all: ask less, in the end only the main screen
+            print("xrandr:", r.stderr.strip()[:300], flush=True)
+            plain += 1
+            use = Screens.plan(all_, arranged[0], "first" if plain > 2 else arranged[1], arranged[2], plain)
         all_ = Screens.outputs(run("xrandr", "--prop"))
         now = {n: o["now"] for n, o in all_.items() if o and o["now"]}
         on = [r for r in use if r["id"] in now]
@@ -234,11 +235,11 @@ def arrange():
     return use
 
 
-def new_screen():
-    """One was plugged in or switched on that is not used yet, and openHAB did not say to leave it dark."""
-    want = Screens.wishes(settings.get("layout"))
-    return settings.get("screens") != "first" and any(n not in plugged and want.get(n, {}).get("on") is not False
-                                                      for n in Screens.plugged(Screens.outputs(run("xrandr", "--query"))))
+def new_screen(lost=False):
+    """One was plugged in or switched on that is not used yet, and openHAB did not say to leave it dark. lost: or one we use is gone."""
+    want, there = Screens.wishes(settings.get("layout")), Screens.plugged(Screens.outputs(run("xrandr", "--query")))
+    return (settings.get("screens") != "first" and any(n not in plugged and want.get(n, {}).get("on") is not False for n in there)
+            or lost and bool(there) and any(m["on"] and m["id"] not in there for m in monitors))
 
 
 def show_numbers():
@@ -254,11 +255,18 @@ def dialog(*buttons, **what):
 
 def ask(p, end_on=("reconnect",), until_light=False):
     """Waits for a dialog; returns (button, text). A request from openHAB, new settings or (if asked) somebody who comes back closes it."""
-    known = seen_settings
+    global arranged
+    known, looked, odd = seen_settings, time.monotonic(), 0
     while p.poll() is None:
         load()
         verb = request()
         rest()
+        if rest.dark:
+            looked, odd = time.monotonic() + 10, 0  # screens that are off, or just on again, come and go
+        elif time.monotonic() - looked > 3:
+            looked, odd = time.monotonic(), odd + 1 if new_screen(lost=True) else 0
+            if odd > 1:  # one that was switched on later than the PC, or off: the login belongs on one that can be seen
+                arranged, verb = None, "back"
         if until_light and not rest.dark:
             verb = "back"
         if verb in (*end_on, "back") or seen_settings != known:
@@ -413,6 +421,8 @@ def windows(user, password, plain=False):
         if rest() and settings.get("loginAfterScreenOff", True):
             asked = "idle"
             p.terminate()
+        if asked and int(time.monotonic()) % 3 == 0:
+            p.terminate()  # FreeRDP does not hear it while it is still starting
         if not up and run("xwininfo", "-name", TITLE):
             up = True
             note.terminate()

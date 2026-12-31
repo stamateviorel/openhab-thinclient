@@ -62,6 +62,7 @@ def button(word, code, box, main=False):
 
 
 end.code, entries, chooser, main, buttons = 1, [], None, None, o.get("buttons", [])
+spare = []  # what a screen that is too low can do without
 if message:
     row = Gtk.Box(spacing=16)
     if o.get("number"):
@@ -85,7 +86,9 @@ else:
         return True
     show_time()
     GLib.timeout_add(1000, show_time)
-    page.pack_start(Gtk.Image(file=HOME + "logo.png"), False, False, 0)
+    logo = Gtk.Image(file=HOME + "logo.png")
+    page.pack_start(logo, False, False, 0)
+    spare = [logo, date, clock]
     if o.get("title"):
         label(o["title"], "title")
 if o.get("problem"):
@@ -151,6 +154,13 @@ if o.get("at"):
 if message:
     top.set_focus_on_map(False)  # who is typing goes on typing
     top.set_keep_above(True)
+screen = Gdk.Display.get_default().get_primary_monitor()
+page.show_all()
+while spare and screen and page.get_preferred_height()[0] > screen.get_geometry().height - 20:
+    less = spare.pop(0)
+    less.set_no_show_all(True)
+    less.hide()
+    page.get_style_context().add_class("low")
 top.show_all()  # gives the first button the keyboard if nothing has it
 if not main:
     top.set_focus(None)  # Enter must not restart or switch off the PC

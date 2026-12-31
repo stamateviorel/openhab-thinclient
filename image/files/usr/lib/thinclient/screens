@@ -87,21 +87,22 @@ def place(rows):
     return sorted(done, key=lambda r: (not r["main"], r["x"], r["y"]))
 
 
-def plan(all_, layout="", which="all", resolution="", plain=False):
-    """The screens to use, the main one first, each with its size (as Windows sees it) and place. plain: nothing made bigger."""
+def plan(all_, layout="", which="all", resolution="", plain=0):
+    """The screens to use, the main one first, each with its size (as Windows sees it) and place. plain, for a graphics card that
+    refuses the wishes: 1 nothing made bigger, 2 nothing turned either and every screen at its own resolution."""
     want, there = wishes(layout), plugged(all_)
     use = [n for n in there if want.get(n, {}).get("on") is not False] or there  # all switched off: that was meant for other screens
     rows = []
     for n in use:
         o, e = all_[n], want.get(n, {})
         fixed = e.get("mode") or resolution
-        mode = fixed if fixed in o["modes"] else o["best"] or o["modes"][0]
+        mode = fixed if fixed in o["modes"] and plain < 2 else o["best"] or o["modes"][0]
         w, h = map(int, mode.split("x"))
         # a small screen with very many dots (4K of 21 inch): twice as big, or nobody can read it
         fine = o["mm"][0] > 150 and w >= 3000 and w / o["mm"][0] * 25.4 > 170
         scale = number(e.get("scale"))
         scale = 100 if plain else scale if 100 <= scale <= 300 else 200 if fine else 100
-        turn = e.get("rotate") if e.get("rotate") in TURNS else "normal"
+        turn = e.get("rotate") if e.get("rotate") in TURNS and plain < 2 else "normal"
         size = [v * 100 // scale // 2 * 2 for v in (w, h)]
         side = turn in ("left", "right")
         rows.append({"id": n, "mode": mode, "scale": scale, "rotate": turn, "factor": [int(s / v * 1e6) / 1e6 for s, v in zip(size, (w, h))],

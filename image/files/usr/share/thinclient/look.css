@@ -31,6 +31,12 @@ entry image { color: #ffb84d; }
 spinner { color: @accent; min-width: 32px; min-height: 32px; margin-top: 26px; }
 .buttons { margin-top: 28px; }
 .more { margin-top: 14px; }
+/* a low screen: everything closer together */
+.low { padding: 4px 12px; }
+.low .title { margin-top: 0; }
+.low .caption { margin-top: 10px; }
+.low .buttons { margin-top: 16px; }
+.low .more { margin-top: 4px; }
 button { min-height: 38px; padding: 0 16px; background: transparent; border: 1px solid transparent; border-radius: 8px; }
 button label { color: @soft; font-weight: 500; }
 button:hover { background: @card; }
