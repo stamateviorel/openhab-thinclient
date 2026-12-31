@@ -7,6 +7,7 @@ import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.SocketException;
+import java.util.Arrays;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -20,6 +21,11 @@ public class ProxyDhcpServer implements AutoCloseable {
     /** Decides per PC; called for every network-boot question. */
     public interface Policy {
         boolean answer(String mac);
+
+        /** The start file for this Mac; called once for every start. */
+        default String macFile(String mac) {
+            return BootFiles.MAC.get(0);
+        }
     }
 
     public record Ports(int dhcp, int client, int pxe) {
@@ -101,6 +107,10 @@ public class ProxyDhcpServer implements AutoCloseable {
         if (q == null) {
             return;
         }
+        if (q.isMac()) {
+            answerMac(q, in);
+            return;
+        }
         byte[] answer = answerFor(q, direct);
         if (answer == null) {
             return;
@@ -109,6 +119,41 @@ public class ProxyDhcpServer implements AutoCloseable {
                 : new InetSocketAddress(BROADCAST, ports.client());
         logger.debug("Boot answer to {} (arch {}) via {}", q.macAddress(), q.arch(), to);
         (direct ? pxe : send).send(new DatagramPacket(answer, answer.length, to));
+    }
+
+    /**
+     * A Mac started with the N key (or the Startup Disk window of macOS) already has its address and asks everybody:
+     * first which images there are, then where the chosen one is. The answer goes straight to it.
+     */
+    private void answerMac(DhcpPacket q, DatagramPacket in) throws IOException {
+        byte[] answer = answerForMac(q);
+        if (answer == null) {
+            return;
+        }
+        InetAddress to = q.ciaddr[0] != 0 ? InetAddress.getByAddress(q.ciaddr) : in.getAddress();
+        if (to.isAnyLocalAddress()) {
+            to = BROADCAST;
+        }
+        byte[] port = q.apple(5); // the Startup Disk window waits on a port of its own
+        int back = port != null && port.length == 2 ? (port[0] & 0xff) << 8 | port[1] & 0xff : ports.client();
+        logger.debug("Boot answer to the Mac {} ({}) via {}:{}", q.macAddress(), q.vendorClass(), to, back);
+        send.send(new DatagramPacket(answer, answer.length, to, back == 0 ? ports.client() : back));
+    }
+
+    /** Package-private for the tests. */
+    byte[] answerForMac(DhcpPacket q) {
+        byte[] what = q.apple(DhcpPacket.BSDP_TYPE);
+        if (q.type() != DhcpPacket.INFORM || what == null || what.length != 1 || !policy.answer(q.macAddress())) {
+            return null; // also: a Mac that only wants an address
+        }
+        if (what[0] == DhcpPacket.BSDP_LIST) {
+            return q.macAnswer(server.getAddress(), null);
+        }
+        byte[] chosen = q.apple(3); // the server it chose; another one may answer Macs too
+        if (what[0] != DhcpPacket.BSDP_SELECT || chosen != null && !Arrays.equals(chosen, server.getAddress())) {
+            return null;
+        }
+        return q.macAnswer(server.getAddress(), policy.macFile(q.macAddress()));
     }
 
     /** Package-private for the tests. */

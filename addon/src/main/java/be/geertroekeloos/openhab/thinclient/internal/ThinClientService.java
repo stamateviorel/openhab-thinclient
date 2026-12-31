@@ -23,6 +23,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArraySet;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import javax.crypto.Mac;
@@ -36,6 +37,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import be.geertroekeloos.openhab.thinclient.internal.pxe.BootFiles;
+import be.geertroekeloos.openhab.thinclient.internal.pxe.ProxyDhcpServer;
 
 /** What the Things, the boot pages, the web interface and SSH share. */
 @Component(service = ThinClientService.class, immediate = true)
@@ -59,8 +61,15 @@ public class ThinClientService {
     private final Logger logger = LoggerFactory.getLogger(ThinClientService.class);
     private final Map<String, ClientHandler> clients = new ConcurrentHashMap<>();
     private final Map<String, UnknownPc> unknown = new LinkedHashMap<>();
+    /** The start file each Mac got last, when, and whether it then came back for its start script. */
+    private record MacStart(String file, Instant at, boolean worked) {
+    }
+
+    private final Map<String, MacStart> macs = new ConcurrentHashMap<>();
     private final Deque<Event> events = new ArrayDeque<>();
     private final Set<UnknownListener> listeners = new CopyOnWriteArraySet<>();
+    /** Starts without the Secure Boot helper: a Mac has no Secure Boot, and that helper was not made for Apple's firmware. */
+    private static final Pattern MAC_MODEL = Pattern.compile("(i?Mac|MacBook)[A-Za-z]*\\d+,\\d+");
     /** Where the installer puts the Linux: outside openHAB's data folder, whose back-ups would take it along each time. */
     private static final Path IMAGE = Path.of("/var/lib/openhab-thinclient/image");
     private final Path dir;
@@ -257,6 +266,51 @@ public class ThinClientService {
                 && (clients.containsKey(mac) || s.settings().answerUnknown);
     }
 
+    ProxyDhcpServer.Policy policy() {
+        return new ProxyDhcpServer.Policy() {
+            @Override
+            public boolean answer(String mac) {
+                return mayAnswer(mac);
+            }
+
+            @Override
+            public String macFile(String mac) {
+                return ThinClientService.this.macFile(mac, Instant.now());
+            }
+        };
+    }
+
+    /**
+     * Which of the start files works differs per model of Mac, and one that does not simply hangs. So a Mac that never came
+     * back for its start script gets the other one the next time; one that did keeps its own.
+     */
+    String macFile(String mac, Instant now) {
+        ClientHandler c = clients.get(mac);
+        MacStart before = macs.get(mac);
+        if (before != null && before.at().plusSeconds(15).isAfter(now)) {
+            return before.file(); // the same start, asked twice
+        }
+        String saved = c == null ? "" : c.macStart();
+        String file;
+        if (before != null && !before.worked()) {
+            file = BootFiles.MAC.get((BootFiles.MAC.indexOf(before.file()) + 1) % BootFiles.MAC.size());
+        } else {
+            file = before != null ? before.file() : BootFiles.MAC.contains(saved) ? saved : BootFiles.MAC.get(0);
+        }
+        macs.put(mac, new MacStart(file, now, false));
+        event(c == null ? null : c.getThing().getUID().getId(), c == null ? mac : c.getThing().getLabel(), "MAC_START",
+                file);
+        logger.info("The Mac {} starts from the network with {}", mac, file);
+        return file;
+    }
+
+    private void macWorked(String mac, ClientHandler c) {
+        MacStart m = macs.computeIfPresent(mac, (k, v) -> new MacStart(v.file(), v.at(), true));
+        if (m != null && c != null) {
+            c.macStart(m.file());
+        }
+    }
+
     static Set<String> leftAlone(ServerConfig c) {
         return Arrays.stream((c.leaveAlone == null ? "" : c.leaveAlone).split("[,;\\s]+"))
                 .map(ThinClientConstants::mac).filter(m -> m != null).collect(Collectors.toSet());
@@ -286,6 +340,7 @@ public class ThinClientService {
         }
         String base = s.bootUrl();
         ClientHandler c = clients.get(mac);
+        macWorked(mac, c);
         if (c == null) {
             seenUnknown(mac, model, serial, ip);
             int limit = s.settings().unknownWait;
@@ -314,10 +369,10 @@ public class ThinClientService {
                 echo Starting %s ...
                 kernel %s/image/vmlinuz initrd=initrd.img boot=live fetch=%s/image/root.squashfs BOOTIF=01-%s nn.server=%s nn.mac=%s nn.token=%s quiet splash loglevel=3 systemd.show_status=false vt.global_cursor_default=0 net.ifnames=0
                 initrd %s/image/initrd.img
-                shim %s/image/shimx64.efi ||
-                boot
+                %sboot
                 """
-                .formatted(c.asciiName(), base, base, mac.replace(':', '-'), base, mac, newToken(mac), base, base);
+                .formatted(c.asciiName(), base, base, mac.replace(':', '-'), base, mac, newToken(mac), base,
+                        MAC_MODEL.matcher(model).matches() ? "" : "shim " + base + "/image/shimx64.efi ||\n");
     }
 
     // ------------------------------------------------------------------ files

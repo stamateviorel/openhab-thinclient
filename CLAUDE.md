@@ -18,6 +18,9 @@ What it is and how to use, build and install it: `README.md`. Rules that must no
 - **UEFI PCs get the start file's name only on port 4011**, never in the first answer (no option 43 there either). An Intel
   NUC7 (firmware 2022) otherwise starts over for ever without loading anything; seen on a real one, while the
   virtual PC (OVMF) took it both ways. So a good start of the virtual PC does not prove a real one.
+- **A Mac asks in Apple's way** (BSDP, `DhcpPacket.macAnswer`): it already has its address and sends DHCPINFORM, so the answer goes to that address and
+  to the port it names. Two start files, because some Macs hang with one of them: `ThinClientService.macFile` gives the other one when
+  the last start never came back for `boot.ipxe`. The start script for a Mac has no `shim` line, a Mac has no Secure Boot of Microsoft's kind.
 - **Our page, `/rest/thinclient` and the log never show a password** (`passwordSaved` only). A PC gets it from
   `/thinclient-boot/settings`, with its start token and only when *autoLogin* is on. openHAB itself keeps it readable, as for
   every add-on: in its database and for administrators in the Thing's own page (checked: not for others, also

@@ -79,6 +79,72 @@ class PxeTest {
         }
     }
 
+    static byte[] macQuestion(int type, String vendor, byte... apple) {
+        byte[] q = question(type, vendor, -1, false);
+        System.arraycopy(new byte[] { 10, 0, 0, 77 }, 0, q, 12, 4);
+        int end = 240;
+        while (q[end] != (byte) 255) {
+            end += 2 + (q[end + 1] & 0xff);
+        }
+        q[end] = 43;
+        q[end + 1] = (byte) apple.length;
+        System.arraycopy(apple, 0, q, end + 2, apple.length);
+        q[end + 2 + apple.length] = (byte) 255;
+        return q;
+    }
+
+    static byte[] option(byte[] answer, int code) {
+        for (int i = 240; i < answer.length && answer[i] != (byte) 255; i += 2 + (answer[i + 1] & 0xff)) {
+            if ((answer[i] & 0xff) == code) {
+                return Arrays.copyOfRange(answer, i + 2, i + 2 + (answer[i + 1] & 0xff));
+            }
+        }
+        return null;
+    }
+
+    @Test
+    void aMacGetsAppleAnswers() throws Exception {
+        String imac = "AAPLBSDPC/i386/iMac18,2";
+        byte[] list = { 1, 1, 1, 2, 2, 1, 1, 12, 2, 0x20, 0 };
+        try (ProxyDhcpServer s = server(Set.of("02:00:00:00:00:21"))) {
+            byte[] a = s.answerForMac(parse(macQuestion(8, imac, list)));
+            assertEquals("AAPLBSDPC", new String(option(a, 60), StandardCharsets.US_ASCII));
+            assertArrayEquals(new byte[] { 1, 1, 1, 4, 2, (byte) 0x80, 0, 7, 4, (byte) 0x81, 0, 5, 0x2a, 9, 12,
+                    (byte) 0x81, 0, 5, 0x2a, 7, 'o', 'p', 'e', 'n', 'H', 'A', 'B' }, option(a, 43), "one image");
+            assertEquals("", file(a));
+            assertEquals(0, ByteBuffer.wrap(a).getInt(16), "never hands out an address");
+            byte[] me = LOCAL.getAddress();
+            byte[] select = { 1, 1, 2, 2, 2, 1, 1, 3, 4, me[0], me[1], me[2], me[3], 8, 4, (byte) 0x81, 0, 5, 0x2a };
+            byte[] b = s.answerForMac(parse(macQuestion(8, imac, select)));
+            assertEquals("mac.efi", file(b));
+            assertArrayEquals(me, Arrays.copyOfRange(b, 20, 24), "where the file is");
+            assertArrayEquals(new byte[] { 1, 1, 2, 8, 4, (byte) 0x81, 0, 5, 0x2a }, option(b, 43));
+            select[9] ^= 1;
+            assertNull(s.answerForMac(parse(macQuestion(8, imac, select))), "another server was chosen");
+            assertNull(s.answerForMac(parse(macQuestion(1, imac, list))), "address request to the router");
+            assertNull(s.answerForMac(parse(macQuestion(8, imac))), "a Mac that wants nothing from us");
+            assertNull(s.answerFor(parse(macQuestion(8, imac, list)), false), "and no PXE answer");
+        }
+        try (ProxyDhcpServer s = server(Set.of())) {
+            assertNull(s.answerForMac(parse(macQuestion(8, imac, list))), "Mac left alone");
+        }
+    }
+
+    @Test
+    void theAnswerReachesTheMacOnThePortItAskedFor() throws Exception {
+        try (ProxyDhcpServer s = server(Set.of("02:00:00:00:00:21")); DatagramSocket c = new DatagramSocket(0, LOCAL)) {
+            int p = c.getLocalPort();
+            byte[] q = macQuestion(8, "AAPLBSDPC/i386/iMac18,2", (byte) 1, (byte) 1, (byte) 1, (byte) 5, (byte) 2,
+                    (byte) (p >> 8), (byte) p);
+            System.arraycopy(LOCAL.getAddress(), 0, q, 12, 4);
+            c.setSoTimeout(3000);
+            c.send(new DatagramPacket(q, q.length, LOCAL, 20067));
+            DatagramPacket a = new DatagramPacket(new byte[1500], 1500);
+            c.receive(a);
+            assertEquals("AAPLBSDPC", new String(option(a.getData(), 60), StandardCharsets.US_ASCII));
+        }
+    }
+
     @Test
     void rubbishIsIgnored() {
         Random r = new Random(1);
@@ -87,13 +153,17 @@ class PxeTest {
             for (int k = 0; k < 6; k++) {
                 q[240 + r.nextInt(60)] = (byte) r.nextInt();
             }
-            DhcpPacket.parse(q, r.nextInt(q.length + 1));
+            DhcpPacket p = DhcpPacket.parse(q, r.nextInt(q.length + 1));
+            if (p != null) {
+                p.apple(r.nextInt(12));
+                p.macAnswer(LOCAL.getAddress(), r.nextBoolean() ? "mac.efi" : null);
+            }
         }
     }
 
     @Test
     void bootFilesAreInside() throws Exception {
-        for (String n : List.of("snponly-shim.efi", "snponly.efi")) {
+        for (String n : List.of("snponly-shim.efi", "snponly.efi", "mac.efi", "mac-2.efi")) {
             byte[] d = BootFiles.read(n);
             assertNotNull(d, n);
             assertEquals('M', d[0]);

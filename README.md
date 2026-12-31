@@ -1,6 +1,6 @@
 # Thin clients from openHAB
 
-Small PCs (NUC, Dell) start from the network, run a small Linux completely in memory and show a Windows PC over RDP.
+Small PCs (NUC, Dell) and older iMacs start from the network, run a small Linux completely in memory and show a Windows PC over RDP.
 openHAB is the boot server and the place where they are managed: no second server, no extra service.
 
 This is an independent add-on, not made or supported by the openHAB project. It runs with three PCs since December 2026; expect rough edges.
@@ -57,6 +57,17 @@ language of openHAB (NL / FR / EN).
 Every PC is a thing `thinclient:client:server:<mac>` with channels `power`, `state`, `connected`, `command`, `message`,
 `load`, `memory`, `temperature`, `started`, and a trigger `event` (`STARTING STARTED CONNECTED DISCONNECTED LOGIN_FAILED
 ASLEEP AWAKE OFF`). The server has `online-count`, `connected-count` and the trigger `NEW_PC`. *Maak ook items* makes the items at once.
+
+### An iMac
+
+Macs with an Intel processor from before the T2 chip can start from the network (Apple's NetBoot). The add-on answers them too:
+
+- Once: switch it on and hold **N**. macOS stays on the disk and comes back at the next ordinary start. If it stays at a black screen or a globe, hold
+  the power button and try again: the add-on then gives its second start file by itself, and remembers which one worked.
+- Always: start with Cmd+R, open the Terminal and type `csrutil netboot add <address of openHAB in the office network>`; back in macOS
+  `sudo bless --netboot --server bsdp://<that address>`. Back to macOS: hold Option at the start and choose the disk.
+
+Macs with a T2 or Apple chip cannot do this. Tried with an imitated iMac18,2 (`pxe_test.py`), not on many real ones.
 
 Rule actions (UI rules, or in a script):
 

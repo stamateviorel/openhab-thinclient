@@ -7,12 +7,12 @@ bad = 0
 def check(name, ok, info=""):
     global bad
     bad += not ok; print("ok  " if ok else "FAIL", name, "" if ok else info, flush=True)
-def ask(mac, options, port=67, kind=1, wait=2.0, to="255.255.255.255"):
+def ask(mac, options, port=67, kind=1, wait=2.0, to="255.255.255.255", mine="0.0.0.0", back=68):
     m = bytes.fromhex(mac.replace(":", "")); xid = os.urandom(4)
-    p = struct.pack(">BBBB4sHH4s4s4s4s16s192x", 1, 1, 6, 0, xid, 0, 0x8000, b"\0" * 4, b"\0" * 4, b"\0" * 4, b"\0" * 4, m) + b"\x63\x82\x53\x63" + bytes([53, 1, kind])
+    p = struct.pack(">BBBB4sHH4s4s4s4s16s192x", 1, 1, 6, 0, xid, 0, 0 if back != 68 or mine != "0.0.0.0" else 0x8000, socket.inet_aton(mine), b"\0" * 4, b"\0" * 4, b"\0" * 4, m) + b"\x63\x82\x53\x63" + bytes([53, 1, kind])
     for c, v in options: p += bytes([c, len(v)]) + v
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    s.bind(("", 68)); s.sendto(p + b"\xff", (to, port)); end = time.time() + wait
+    s.bind(("", back)); s.sendto(p + b"\xff", (to, port)); end = time.time() + wait
     try:
         while time.time() < end:
             s.settimeout(max(0.05, end - time.time()))
@@ -51,5 +51,19 @@ r = ask(KNOWN, pxe(0)); check("an old PC (BIOS) gets the BIOS version", r and "u
 i = ask(KNOWN, pxe(7) + [(77, b"iPXE")]); print("     iPXE asks again:", i and i["file"])
 r = ask("02:00:00:00:99:02", pxe(7)); check("an unknown PC is answered too (it gets the 'not registered' screen)", r)
 if ALONE: check("a PC to leave alone gets nothing", ask(ALONE, pxe(7)) is None and ask(ALONE, pxe(7), port=4011, kind=3, to=SERVER) is None)
+# a Mac started with the N key: it has its address already, asks which images there are, then where the chosen one is
+ME = [a for a in socket.gethostbyname_ex(socket.gethostname())[2]][0]; IMAC = (60, b"AAPLBSDPC/i386/iMac18,2"); LIST = b"\1\1\1\2\2\1\1\x0c\2\x20\0"
+m = ask(KNOWN, [IMAC, (43, LIST)], kind=8, mine=ME); check("a Mac gets a list with one image", m and m["o"][60] == b"AAPLBSDPC" and m["o"][43][:3] == b"\1\1\1" and m["o"][43].endswith(b"openHAB") and not m["file"] and m["yiaddr"] == "0.0.0.0", m)
+if m:
+    pick = b"\1\1\2\2\2\1\1\3\4" + socket.inet_aton(SERVER) + b"\x08\4" + m["o"][43][9:13]
+    f = ask(KNOWN, [IMAC, (43, pick)], kind=8, mine=ME); check("and then its start file", f and f["file"] in ("mac.efi", "mac-2.efi") and f["next"] == SERVER and f["o"][43][:3] == b"\1\1\2", f)
+    a, size = tftp(f["file"]); check(f"loads {f['file']}", a and a[:2] == b"MZ" and size == len(a), size)
+    check("asked twice within one start: the same file", ask(KNOWN, [IMAC, (43, pick)], kind=8, mine=ME)["file"] == f["file"])
+    time.sleep(16); g = ask(KNOWN, [IMAC, (43, pick)], kind=8, mine=ME)["file"]; check("it never came back, so the next start gets the other file", g != f["file"], g)
+    urllib.request.urlopen(f"http://{SERVER}:8080/thinclient-boot/boot.ipxe?mac={KNOWN.replace(':', '-')}&model=iMac18,2&serial=1&n=0", timeout=8).read()
+    time.sleep(16); check("that one works: it stays", ask(KNOWN, [IMAC, (43, pick)], kind=8, mine=ME)["file"] == g)
+check("the Startup Disk window, on a port of its own", ask(KNOWN, [IMAC, (43, LIST + b"\5\2\3\x21")], kind=8, mine=ME, back=801))
+check("a Mac that only wants an address gets nothing", ask(KNOWN, [IMAC, (55, b"\1\3\6")]) is None and ask(KNOWN, [IMAC], kind=8, mine=ME) is None)
+if ALONE: check("a Mac to leave alone gets nothing", ask(ALONE, [IMAC, (43, LIST)], kind=8, mine=ME) is None)
 for n in ("../../etc/passwd", "/etc/passwd", "thinclient.xml", "..\\x"): a, e = tftp(n); check(f"no other files: {n}", a is None, a)
 print("RESULT:", "all good" if not bad else f"{bad} wrong"); sys.exit(bool(bad))

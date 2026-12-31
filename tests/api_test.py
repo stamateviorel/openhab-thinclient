@@ -68,6 +68,8 @@ check("start script", all(x in t for x in ("vmlinuz", "root.squashfs", "nn.mac="
 check("state: starting", me()["state"] == "starting")
 P = {"X-Start-Token": token}
 st = lambda m=MAC, h=P: http("GET", "/thinclient-boot/settings?mac=" + m, headers=h)
+mac_ = http("GET", f"/thinclient-boot/boot.ipxe?mac={MAC.replace(':', '-')}&model=iMac18,2&serial=S1&n=0", raw=True)[1].decode()
+check("a Mac starts without the Secure Boot helper", "vmlinuz" in mac_ and "shim" not in mac_ and mac_.rstrip().endswith("boot"), mac_)
 code, v = st()
 check("PC gets its settings", code == 200 and v["password"] == "ge heim|1" and v["name"] == "test-een" and v["sshKey"].startswith("ecdsa-sha2-"), v)
 check("not without its token", st(h={"X-Start-Token": "x"})[0] == 403 and st(m="02:00:00:aa:bb:02")[0] == 403)

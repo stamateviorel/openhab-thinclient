@@ -78,7 +78,7 @@ public class ServerHandler extends BaseBridgeHandler {
             }
             if (dhcp == null) {
                 tftp = new TftpServer(address, config.tftpPort, service::tftp);
-                dhcp = new ProxyDhcpServer(address, bootUrl(), service::mayAnswer,
+                dhcp = new ProxyDhcpServer(address, bootUrl(), service.policy(),
                         new ProxyDhcpServer.Ports(config.dhcpPort, config.dhcpClientPort, config.pxePort));
                 logger.info("Thin client boot server answers on {}", address.getHostAddress());
             }

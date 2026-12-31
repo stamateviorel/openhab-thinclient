@@ -25,4 +25,4 @@ novnc.js: noVNC 1.7.0 (@novnc/novnc, core/rfb.js in one file, not changed), Copy
 Mozilla Public License 2.0 (https://mozilla.org/MPL/2.0/), source https://github.com/novnc/noVNC/tree/v1.7.0;
 with pako (MIT), Copyright (C) 2014-2017 Vitaly Puzrin and Andrei Tuputcyn
 
-shimx64.efi, snponly.efi, undionly.kpxe: iPXE 2.0.0, GPL-2.0 (UBDL), source https://github.com/ipxe/ipxe/tree/v2.0.0
+shimx64.efi, snponly.efi, undionly.kpxe, mac.efi, mac-2.efi: iPXE 2.0.0, GPL-2.0 (UBDL), source https://github.com/ipxe/ipxe/tree/v2.0.0

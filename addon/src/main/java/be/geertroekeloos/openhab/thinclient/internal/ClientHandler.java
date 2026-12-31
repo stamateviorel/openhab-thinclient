@@ -116,6 +116,15 @@ public class ClientHandler extends BaseThingHandler {
         updateState(ThinClientConstants.CH_POWER, OnOffType.ON);
     }
 
+    /** The start file that worked on this Mac; empty for other PCs. */
+    String macStart() {
+        return getThing().getProperties().getOrDefault("macStart", "");
+    }
+
+    void macStart(String file) {
+        setProperty("macStart", file);
+    }
+
     void trouble(String what) {
         updateStatus(ThingStatus.OFFLINE, ThingStatusDetail.CONFIGURATION_ERROR, "@text/online." + what);
     }

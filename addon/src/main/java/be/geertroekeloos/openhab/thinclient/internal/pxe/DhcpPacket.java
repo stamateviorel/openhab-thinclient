@@ -15,6 +15,9 @@ public final class DhcpPacket {
     static final int COOKIE = 0x63825363;
     static final int OPT_TYPE = 53, OPT_SERVER_ID = 54, OPT_VENDOR_CLASS = 60, OPT_VENDOR = 43, OPT_BOOTFILE = 67,
             OPT_USER_CLASS = 77, OPT_ARCH = 93, OPT_GUID = 97;
+    static final byte BSDP_TYPE = 1, BSDP_LIST = 1, BSDP_SELECT = 2;
+    /** Kind of image and our number for it, as Apple writes it; Macs accept this one with every way of starting. */
+    private static final byte[] MAC_IMAGE = { (byte) 0x81, 0, 5, 0x2a };
     static final int DISCOVER = 1, OFFER = 2, REQUEST = 3, ACK = 5, INFORM = 8;
 
     final int xid;
@@ -74,6 +77,23 @@ public final class DhcpPacket {
         return v == null ? "" : new String(v, StandardCharsets.US_ASCII);
     }
 
+    /** A Mac that looks for a network start (Apple's BSDP): "AAPLBSDPC/i386/iMac18,2". */
+    boolean isMac() {
+        return vendorClass().startsWith("AAPLBSDPC/i386");
+    }
+
+    /** One of Apple's own fields inside option 43; null when it is not there or the packet is damaged. */
+    byte[] apple(int code) {
+        byte[] v = options.get(OPT_VENDOR);
+        for (int i = 0; v != null && i + 1 < v.length; i += 2 + (v[i + 1] & 0xff)) {
+            int end = i + 2 + (v[i + 1] & 0xff);
+            if ((v[i] & 0xff) == code) {
+                return end > v.length ? null : Arrays.copyOfRange(v, i + 2, end);
+            }
+        }
+        return null;
+    }
+
     boolean isIpxe() {
         byte[] v = options.get(OPT_USER_CLASS);
         return v != null && new String(v, StandardCharsets.US_ASCII).contains("iPXE");
@@ -119,6 +139,37 @@ public final class DhcpPacket {
         if (!inHeader || !"PXEClient".equals(answerClass) || isIpxe()) {
             option(b, OPT_BOOTFILE, file);
         }
+        b.put((byte) 255);
+        return Arrays.copyOf(b.array(), Math.max(b.position(), 300));
+    }
+
+    /**
+     * An answer in Apple's BSDP: the list with our one image, or where the chosen image is. Like the others it carries no
+     * address.
+     */
+    byte[] macAnswer(byte[] server, String bootFile) {
+        ByteBuffer v = ByteBuffer.allocate(64);
+        byte[] name = "openHAB".getBytes(StandardCharsets.US_ASCII);
+        byte[] kind = apple(BSDP_TYPE);
+        if (bootFile == null) {
+            v.put(new byte[] { BSDP_TYPE, 1, BSDP_LIST, 4, 2, (byte) 0x80, 0, 7, 4 }).put(MAC_IMAGE);
+            v.put((byte) 9).put((byte) (5 + name.length)).put(MAC_IMAGE).put((byte) name.length).put(name);
+        } else {
+            byte[] chosen = apple(8);
+            v.put(new byte[] { BSDP_TYPE, 1, kind == null ? BSDP_SELECT : kind[0], 8, 4 })
+                    .put(chosen != null && chosen.length == 4 ? chosen : MAC_IMAGE);
+        }
+        ByteBuffer b = ByteBuffer.allocate(1024);
+        b.put((byte) 2).put((byte) 1).put((byte) 6).put((byte) 0).putInt(xid).putShort((short) 0)
+                .putShort((short) flags);
+        b.put(ciaddr).put(new byte[4]).put(server).put(new byte[4]);
+        b.put(mac).put(new byte[10]).put(new byte[64]);
+        b.put(Arrays.copyOf((bootFile == null ? "" : bootFile).getBytes(StandardCharsets.US_ASCII), 128));
+        b.putInt(COOKIE);
+        option(b, OPT_TYPE, new byte[] { ACK });
+        option(b, OPT_SERVER_ID, server);
+        option(b, OPT_VENDOR_CLASS, "AAPLBSDPC".getBytes(StandardCharsets.US_ASCII));
+        option(b, OPT_VENDOR, Arrays.copyOf(v.array(), v.position()));
         b.put((byte) 255);
         return Arrays.copyOf(b.array(), Math.max(b.position(), 300));
     }
