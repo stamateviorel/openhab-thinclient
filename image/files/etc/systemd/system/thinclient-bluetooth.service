@@ -1,0 +1,12 @@
+[Unit]
+Description=Thin client: Bluetooth mice, keyboards and headsets
+Requires=thinclient-hostkey.service
+After=thinclient-hostkey.service systemd-networkd.service dbus.service
+
+[Service]
+ExecStart=/usr/bin/python3 -I /usr/lib/thinclient/bluetooth
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

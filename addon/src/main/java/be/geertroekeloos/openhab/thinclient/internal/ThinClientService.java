@@ -6,6 +6,7 @@ import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
@@ -95,6 +96,34 @@ public class ThinClientService {
             SshService.writeSecret(s, HexFormat.of().formatHex(b));
         }
         secret = HexFormat.of().parseHex(Files.readString(s).trim());
+    }
+
+    // ------------------------------------------------------------------ Bluetooth
+
+    /** What a PC is paired with, keys included, as the PC sent it. Only for that PC itself, never for the page. */
+    String pairings(String mac) throws IOException {
+        Path f = pairingsFile(mac);
+        return Files.isRegularFile(f) ? Files.readString(f) : "{}";
+    }
+
+    synchronized void pairings(String mac, String json) throws IOException {
+        Path f = pairingsFile(mac), next = f.resolveSibling(f.getFileName() + ".new");
+        SshService.writeSecret(next, json);
+        Files.move(next, f, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+    }
+
+    void forgetPairings(String mac) {
+        try {
+            if (mac != null) {
+                Files.deleteIfExists(pairingsFile(mac));
+            }
+        } catch (IOException e) {
+            logger.warn("The Bluetooth pairings of {} could not be deleted: {}", mac, e.getMessage());
+        }
+    }
+
+    private Path pairingsFile(String mac) {
+        return dir.resolve("keys").resolve("bluetooth-" + mac.replace(":", "") + ".json");
     }
 
     @Deactivate

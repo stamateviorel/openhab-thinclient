@@ -20,7 +20,7 @@ import jakarta.servlet.http.HttpServletResponse;
 @HttpWhiteboardServletPattern(ThinClientConstants.WEB_PATH + "/*")
 public class WebServlet extends HttpServlet {
     private static final long serialVersionUID = 1L;
-    private static final Set<String> FILES = Set.of("index.html", "app.js", "screens.js", "words.js", "style.css", "xterm.js", "xterm.css",
+    private static final Set<String> FILES = Set.of("index.html", "app.js", "screens.js", "bluetooth.js", "words.js", "style.css", "xterm.js", "xterm.css",
             "addon-fit.js", "novnc.js", "inter.woff2", "inter-ext.woff2", "mark.png", "icon.png");
     private static final Map<String, String> TYPES = Map.of("html", "text/html", "js", "text/javascript", "css", "text/css",
             "woff2", "font/woff2", "png", "image/png");

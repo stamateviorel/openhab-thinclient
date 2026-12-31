@@ -31,6 +31,14 @@ What it is and how to use, build and install it: `README.md`. Rules that must no
   not over `/rest/events`).
 - **A refused password is never tried again by itself** (`image/files/usr/lib/thinclient/session`): it would lock the
   Windows account.
+- **Bluetooth pairings are secrets** (they hold the link keys): `keys/bluetooth-<mac>.json`, only for the PC itself with its start token, never on the
+  page, in REST or in the log; deleted with the PC. The page only sees names, addresses and the state (`report.bluetooth`).
+- **`bluetooth.service` is disabled on purpose**: `usr/lib/thinclient/bluetooth` puts the pairings back first and then starts it. Without an answer of
+  openHAB it never sends an empty list back. BlueZ has no setting to be closed for pairing, so that program sets `Pairable` to false itself.
+- **A Bluetooth microphone is no sound card for the kernel**: `on_headset()` in the session asks for an open speech link instead. Take it away and
+  the screens go off in the middle of a call.
+- **`bluetooth_test.sh` runs in the image mounted on a test machine** (never on the openHAB machine or a server in use: it loads drivers). It needs the repaired
+  `btvirt` that `tools` makes: Debian's own loses packets with two devices at once, and gives both ends another number.
 - **SSH only to the PC that reported**: the host key is new at every start and comes with the PC's own report.
 - Texts exist in NL / FR / EN in three places: `OH-INF/i18n`, `web/words.js`, `WORDS` in the session script.
 - openHAB wants ALL required settings in one `updateConfiguration`; go through `ThinClientResource.configure`.

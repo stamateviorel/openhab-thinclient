@@ -1,6 +1,6 @@
 #!/usr/bin/python3 -I
 """The screen of the thin client: log in, open the Windows PC with FreeRDP, and start over when that ends."""
-import ctypes, glob, json, os, re, shlex, signal, socket, subprocess, sys, time, types
+import array, ctypes, fcntl, glob, json, os, re, shlex, signal, socket, struct, subprocess, sys, time, types
 
 Screens = types.ModuleType("screens")
 with open("/usr/lib/thinclient/screens") as f:
@@ -106,7 +106,7 @@ class Rest:
 
     def busy(self):
         """A call, or a USB stick being read or written, may take long without anyone touching the PC."""
-        call = any("RUNNING" in one(p) for p in glob.glob("/proc/asound/card*/pcm*c/sub*/status"))
+        call = on_headset() or any("RUNNING" in one(p) for p in glob.glob("/proc/asound/card*/pcm*c/sub*/status"))
         before, self.traffic = self.traffic, sum(int(f[5]) + int(f[9]) for f in map(str.split, one("/proc/diskstats").splitlines()) if f[2].startswith("sd"))
         return call or self.traffic - before > 200
 
@@ -145,6 +145,21 @@ class Rest:
             power(f"suspend {now}")
             self.since = time.monotonic()  # did not work: again after the same time
         return False
+
+
+def on_headset():
+    """Is the microphone of a Bluetooth headset in use? No sound card shows that, only the kernel's list of connections (kinds 0 and 2: speech)."""
+    try:
+        with socket.socket(socket.AF_BLUETOOTH, socket.SOCK_RAW, socket.BTPROTO_HCI) as s:
+            for n in (int(p.rsplit("hci", 1)[1]) for p in glob.glob("/sys/class/bluetooth/hci*") if ":" not in p):
+                asked = array.array("B", struct.pack("HH", n, 20) + bytes(20 * 16))
+                fcntl.ioctl(s, 0x800448D4, asked)  # HCIGETCONNLIST
+                for i in range(struct.unpack_from("HH", asked)[1]):
+                    if asked[4 + 16 * i + 8] in (0, 2):
+                        return True
+    except (OSError, AttributeError, ValueError):
+        pass
+    return False
 
 
 def one(path):

@@ -16,6 +16,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 
 import org.openhab.core.library.types.DateTimeType;
 import org.openhab.core.library.types.OnOffType;
@@ -52,6 +53,8 @@ public class ClientHandler extends BaseThingHandler {
 
     private final Logger logger = LoggerFactory.getLogger(ClientHandler.class);
     private final ThinClientService service;
+    /** What the page may ask the PC's Bluetooth to do. */
+    private static final Pattern BLUETOOTH = Pattern.compile("scan|stop|(pair|connect|forget) [0-9A-F]{2}(:[0-9A-F]{2}){5}");
     private volatile ClientConfig config = new ClientConfig();
     private volatile String mac;
     private volatile String state = "off";
@@ -132,7 +135,7 @@ public class ClientHandler extends BaseThingHandler {
     /** Returns the fingerprint of the current settings, so the PC fetches them again after a change. */
     String report(JsonObject r, String from) {
         last = Instant.now();
-        for (String k : List.of("monitors", "hw", "sleepTest")) { // still worth seeing when the PC is off or asleep
+        for (String k : List.of("monitors", "hw", "sleepTest", "bluetooth")) { // still worth seeing when the PC is off or asleep
             if (!r.has(k) && report.has(k)) {
                 r.add(k, report.get(k));
             }
@@ -280,6 +283,16 @@ public class ClientHandler extends BaseThingHandler {
                         }
                     }, after, TimeUnit.SECONDS);
                 }
+            }
+            case "bluetooth" -> {
+                if (!BLUETOOTH.matcher(text).matches()) {
+                    throw new IllegalArgumentException("not a Bluetooth request");
+                }
+                tool("bluetooth " + text);
+                if (!text.startsWith("pair") && !text.startsWith("forget")) {
+                    return; // searching and connecting is nothing for the history
+                }
+                what = "bt-" + text.split(" ")[0];
             }
             case "message" -> tool("message " + HexFormat.of().formatHex(text.getBytes(StandardCharsets.UTF_8)));
             default -> throw new IllegalArgumentException("unknown action '" + what + "'");

@@ -32,6 +32,7 @@ import jakarta.servlet.http.HttpServletResponse;
 public class BootServlet extends HttpServlet {
     private static final long serialVersionUID = 1L;
     private static final int MAX_REPORT = 16 * 1024;
+    private static final int MAX_PAIRINGS = 256 * 1024;
 
     private final transient ThinClientService service;
     private final transient Gson gson = new Gson();
@@ -74,6 +75,13 @@ public class BootServlet extends HttpServlet {
                 return;
             }
             json(a, c.settings());
+        } else if ("/bluetooth".equals(path)) {
+            String mac = ThinClientConstants.mac(q.getParameter("mac"));
+            if (known(mac, q.getHeader("X-Start-Token")) == null) {
+                a.sendError(HttpServletResponse.SC_FORBIDDEN);
+                return;
+            }
+            json(a, gson.fromJson(service.pairings(mac), JsonObject.class));
         } else {
             a.sendError(HttpServletResponse.SC_NOT_FOUND);
         }
@@ -81,7 +89,8 @@ public class BootServlet extends HttpServlet {
 
     @Override
     protected void doPost(HttpServletRequest q, HttpServletResponse a) throws IOException {
-        if (!"/report".equals(q.getPathInfo())) {
+        boolean pairings = "/bluetooth".equals(q.getPathInfo());
+        if (!pairings && !"/report".equals(q.getPathInfo())) {
             a.sendError(HttpServletResponse.SC_NOT_FOUND);
             return;
         }
@@ -90,15 +99,21 @@ public class BootServlet extends HttpServlet {
             a.sendError(HttpServletResponse.SC_FORBIDDEN);
             return;
         }
-        byte[] body = q.getInputStream().readNBytes(MAX_REPORT + 1);
+        int max = pairings ? MAX_PAIRINGS : MAX_REPORT;
+        byte[] body = q.getInputStream().readNBytes(max + 1);
         try {
-            JsonObject r = body.length > MAX_REPORT ? null
+            JsonObject r = body.length > max ? null
                     : gson.fromJson(new String(body, StandardCharsets.UTF_8), JsonObject.class);
             if (r == null) {
                 a.sendError(HttpServletResponse.SC_BAD_REQUEST);
                 return;
             }
             JsonObject answer = new JsonObject();
+            if (pairings) {
+                service.pairings(ThinClientConstants.mac(q.getParameter("mac")), gson.toJson(r));
+                json(a, answer);
+                return;
+            }
             answer.addProperty("settings", c.report(r, q.getRemoteAddr()));
             answer.addProperty("now", System.currentTimeMillis()); // the PC sets its clock by it
             json(a, answer);

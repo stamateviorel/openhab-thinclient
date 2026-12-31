@@ -9,10 +9,15 @@ chmod 755 /usr/lib/thinclient/* /usr/local/bin/nn-thin
 chmod -x /etc/update-motd.d/* 2>/dev/null || true
 echo thinclient > /etc/hostname
 ln -sf /usr/share/zoneinfo/Europe/Brussels /etc/localtime
-systemctl -q enable systemd-networkd systemd-resolved ssh thinclient-agent thinclient-screen thinclient-hostkey pcscd.socket
+systemctl -q enable systemd-networkd systemd-resolved ssh thinclient-agent thinclient-screen thinclient-hostkey thinclient-bluetooth pcscd.socket
 systemctl -q mask getty@tty1 getty-static apt-daily.timer apt-daily-upgrade.timer dpkg-db-backup.timer fstrim.timer systemd-networkd-wait-online \
   plymouth-quit.service plymouth-quit-wait.service  # the logo stays until the screen itself takes over
+systemctl -q disable bluetooth  # thinclient-bluetooth starts it, once openHAB has told what this PC is paired with
+systemctl -q --global disable obex mpris-proxy 2>/dev/null || true
 systemctl -q set-default multi-user.target
+# These three packages are here for their Bluetooth firmware; the PCs start by cable, so what they have for Wi-Fi stays out (150 MB)
+(cd /usr/lib/firmware; rm -rf iwlwifi* intel/iwlwifi ath1[0-9]k ath6k ath9k_htc ath11k ath12k carl9170* htc_*.fw wil6210* wcnss qcom mediatek/mt[0-9]* mediatek/WIFI* mediatek/sof* mt76*
+  ls intel/ibt-* qca/* rtl_bt/* mediatek/BT_* >/dev/null)  # these must be there
 printf 'MODULES=most\nCOMPRESS=zstd\n' > /etc/initramfs-tools/conf.d/thinclient
 # The start part (initrd) only needs the network. Graphics drivers and their firmware (170 MB) load from the image itself, a
 # second later; left in without their firmware they would fail there and not be tried again, so both stay out.

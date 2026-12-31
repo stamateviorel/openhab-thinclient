@@ -1,0 +1,317 @@
+#!/usr/bin/python3 -I
+"""Bluetooth mice, keyboards and headsets. openHAB keeps what this PC is paired with (the PC itself forgets everything when it goes off):
+fetched before Bluetooth starts, sent back after every change. Searching and pairing only when openHAB's page asks (nn-thin bluetooth …);
+otherwise nothing can pair with this PC. What there is to show goes to /run/thinclient/bluetooth.json, the agent reports it."""
+import glob, json, os, re, subprocess, time, urllib.request
+import gi
+gi.require_version("Gio", "2.0")
+from gi.repository import Gio, GLib
+
+RUN, STORE = "/run/thinclient/", "/var/lib/bluetooth/"
+B = "org.bluez."
+ADDRESS = r"[0-9A-F]{2}(?::[0-9A-F]{2}){5}"
+FILE = re.compile(f"{ADDRESS}/{ADDRESS}/(info|attributes)")
+KEYS = re.compile(r"^\[(LinkKey|LongTermKey|PeripheralLongTermKey|SlaveLongTermKey)\]", re.M)
+SEARCH = 60  # seconds
+AGENT = "/thinclient/agent"
+AGENT_XML = """<node><interface name="org.bluez.Agent1"><method name="Release"/><method name="Cancel"/>
+<method name="RequestPinCode"><arg type="o" direction="in"/><arg type="s" direction="out"/></method>
+<method name="DisplayPinCode"><arg type="o" direction="in"/><arg type="s" direction="in"/></method>
+<method name="RequestPasskey"><arg type="o" direction="in"/><arg type="u" direction="out"/></method>
+<method name="DisplayPasskey"><arg type="o" direction="in"/><arg type="u" direction="in"/><arg type="q" direction="in"/></method>
+<method name="RequestConfirmation"><arg type="o" direction="in"/><arg type="u" direction="in"/></method>
+<method name="RequestAuthorization"><arg type="o" direction="in"/></method>
+<method name="AuthorizeService"><arg type="o" direction="in"/><arg type="s" direction="in"/></method></interface></node>"""
+MAKERS = {2: "Intel", 10: "CSR", 15: "Broadcom", 29: "Qualcomm", 70: "MediaTek", 76: "Apple", 93: "Realtek"}
+
+
+def one(path):
+    try:
+        with open(path) as f:
+            return f.read()
+    except (OSError, UnicodeDecodeError):
+        return ""
+
+
+BOOT = dict(p.split("=", 1) for p in one("/proc/cmdline").split() if "=" in p)
+
+
+def call(body=None):
+    q = urllib.request.Request(BOOT["nn.server"] + "/bluetooth?mac=" + BOOT["nn.mac"].replace(":", "-"), data=None if body is None else json.dumps(body).encode(),
+                               headers={"X-Start-Token": BOOT["nn.token"], "Content-Type": "application/json"})
+    with urllib.request.urlopen(q, timeout=8) as r:
+        return json.loads(r.read())
+
+
+def restore(saved):
+    """Only files that Bluetooth keeps per paired device, whatever openHAB sends."""
+    for name, text in saved.items():
+        if FILE.fullmatch(name) and isinstance(text, str):
+            os.makedirs(os.path.dirname(STORE + name), 0o700, exist_ok=True)
+            with os.fdopen(os.open(STORE + name, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+                f.write(text)
+
+
+def paired_files():
+    """What must survive a restart: the keys, and what the device can do."""
+    out = {}
+    for info in sorted(glob.glob(STORE + "*/*/info")):
+        text = one(info)
+        if FILE.fullmatch(info[len(STORE):]) and KEYS.search(text):
+            out[info[len(STORE):]] = text
+            more = one(info[:-4] + "attributes")
+            if more:
+                out[info[len(STORE):-4] + "attributes"] = more
+    return out
+
+
+def kind(d):
+    """mouse, keyboard, headset, '' (cannot tell), or None: nothing for a thin client (a phone, a television…)."""
+    icon, uuids = d.get("Icon", ""), " ".join(d.get("UUIDs", []))
+    if icon.startswith("input-"):
+        return {"input-keyboard": "keyboard"}.get(icon, "mouse")
+    if icon.startswith("audio-"):
+        return "headset"
+    if "00001812-" in uuids or "00001124-" in uuids:
+        return "mouse"
+    if "0000110b-" in uuids or "0000111e-" in uuids or "00001108-" in uuids:
+        return "headset"
+    return None if icon else ""
+
+
+def gone():
+    """Seconds the PC has slept since its start."""
+    return time.clock_gettime(time.CLOCK_BOOTTIME) - time.monotonic()
+
+
+class Bluetooth:
+    def __init__(self, saved):
+        self.bus = Gio.bus_get_sync(Gio.BusType.SYSTEM)
+        self.sent, self.retry, self.shown = saved, 0, None
+        self.asked = (one(RUN + "bluetooth.ask").split() or [""])[0]  # an old request: not again when only this program starts again
+        self.until = 0  # searching until then
+        self.found, self.pairing, self.note, self.code = {}, None, None, ""
+        self.slept, self.calls = gone(), []
+        self.wake = None
+        self.bus.register_object(AGENT, Gio.DBusNodeInfo.new_for_xml(AGENT_XML).interfaces[0], self.agent, None, None)
+        Gio.bus_watch_name_on_connection(self.bus, "org.bluez", Gio.BusNameWatcherFlags.NONE, self.started, lambda *_: self.show({"adapter": ""}))
+        GLib.timeout_add(500, self.tick)
+
+    # ---------------------------------------------------------------- talking to BlueZ
+    def ask(self, path, interface, method, args=None, seconds=10):
+        r = self.bus.call_sync("org.bluez", path, interface, method, args, None, Gio.DBusCallFlags.NONE, seconds * 1000, None)
+        return r.unpack() if r else ()
+
+    def later(self, path, method, done, seconds):
+        def end(bus, result):
+            try:
+                bus.call_finish(result)
+                done("")
+            except GLib.Error as e:
+                done(e.message)
+        self.bus.call("org.bluez", path, B + "Device1", method, None, None, Gio.DBusCallFlags.NONE, seconds * 1000, None, end)
+
+    def put(self, path, interface, name, value):
+        self.ask(path, "org.freedesktop.DBus.Properties", "Set", GLib.Variant("(ssv)", (interface, name, value)))
+
+    def look(self):
+        """(path of the adapter, its properties, {path: device})"""
+        all_ = self.ask("/", "org.freedesktop.DBus.ObjectManager", "GetManagedObjects")[0]
+        path = min((p for p, i in all_.items() if B + "Adapter1" in i), default="")
+        devices = {p: {**i[B + "Device1"], "battery": i.get(B + "Battery1", {}).get("Percentage")} for p, i in all_.items() if B + "Device1" in i and path and p.startswith(path + "/")}
+        return path, all_.get(path, {}).get(B + "Adapter1", {}), devices
+
+    def started(self, *_):
+        try:
+            self.ask("/org/bluez", B + "AgentManager1", "RegisterAgent", GLib.Variant("(os)", (AGENT, "KeyboardDisplay")))
+            self.ask("/org/bluez", B + "AgentManager1", "RequestDefaultAgent", GLib.Variant("(o)", (AGENT,)))
+        except GLib.Error as e:
+            print("agent:", e.message, flush=True)
+        self.plan_calls()
+
+    def agent(self, bus, sender, path, interface, method, args, call):
+        a = args.unpack()
+        mine = bool(a) and a[0] == self.pairing
+        print("asked:", method, "" if mine or not a else "(not ours)", flush=True)
+        if method in ("DisplayPinCode", "DisplayPasskey") and mine:
+            self.code = a[1] if method == "DisplayPinCode" else f"{a[1]:06d}"  # to be typed on that keyboard
+            self.say("code")
+        elif method == "RequestPinCode" and mine:
+            return call.return_value(GLib.Variant("(s)", ("0000",)))  # old headsets
+        elif method == "AuthorizeService" and self.known(a[0]) or method in ("Release", "Cancel", "RequestConfirmation", "RequestAuthorization") and (mine or not a):
+            pass
+        else:
+            return call.return_dbus_error(B + "Error.Rejected", "not asked for")
+        call.return_value(None)
+
+    def known(self, path):
+        try:
+            return path == self.pairing or self.look()[2].get(path, {}).get("Paired", False)
+        except GLib.Error:
+            return False
+
+    # ---------------------------------------------------------------- what openHAB asks
+    def request(self):
+        text = one(RUN + "bluetooth.ask").split()
+        if len(text) < 2 or text[0] == self.asked:
+            return
+        self.asked, verb, address = text[0], text[1], " ".join(text[2:3])
+        path, adapter, devices = self.look()
+        target = next((p for p, d in devices.items() if d["Address"] == address), "")
+        print("openHAB:", verb, address, flush=True)
+        if not path or self.pairing:
+            return
+        if verb == "scan":
+            self.found, self.note = {}, None
+            if self.search(path, True):
+                self.until = time.monotonic() + SEARCH
+        elif verb == "stop":
+            self.search(path, False)
+        elif not target:
+            self.say("away", address)
+        elif verb == "pair":
+            self.search(path, False)
+            self.pair(path, target, devices[target])
+        elif verb == "forget":
+            self.ask(path, B + "Adapter1", "RemoveDevice", GLib.Variant("(o)", (target,)))
+            self.found.pop(target, None)
+            self.note = None
+        elif verb == "connect":
+            self.say("connecting", devices[target]["Alias"])
+            self.later(target, "Connect", lambda problem: self.say("away" if problem else "ready", devices[target]["Alias"], problem), 40)
+
+    def say(self, what, name=None, detail=""):
+        self.note = {"what": what, "name": (name if name is not None else (self.note or {}).get("name", ""))[:40], **({"code": self.code} if what == "code" else {})}
+        print("bluetooth:", what, detail, flush=True)
+
+    def search(self, path, on):
+        self.until = 0
+        try:
+            self.ask(path, B + "Adapter1", "StartDiscovery" if on else "StopDiscovery")
+            return True
+        except GLib.Error as e:
+            print("search:", e.message, flush=True)  # stop: it was not searching
+            return False
+
+    def pair(self, adapter, path, d):
+        def paired(problem):
+            self.pairing, self.code = None, ""
+            try:
+                self.put(adapter, B + "Adapter1", "Pairable", GLib.Variant("b", False))
+                if problem and "AlreadyExists" not in problem:
+                    return self.say("away" if re.search("page-timeout|ConnectionAttemptFailed|NoReply|imeout", problem) else "refused", d["Alias"], problem)
+                self.put(path, B + "Device1", "Trusted", GLib.Variant("b", True))  # it may come back by itself
+            except GLib.Error as e:
+                return self.say("refused", d["Alias"], e.message)
+            self.say("ready", d["Alias"])
+            self.later(path, "Connect", lambda e: e and print("connect:", e, flush=True), 40)  # a mouse is there already, a headset not yet
+        self.pairing = path
+        self.say("pairing", d["Alias"])
+        self.put(adapter, B + "Adapter1", "Pairable", GLib.Variant("b", True))  # without it no keys are kept
+        self.later(path, "Pair", paired, 60)
+
+    # ---------------------------------------------------------------- by itself
+    def plan_calls(self):
+        """A headset that was on before this PC does not try for ever: this PC calls it a few times after a start or a sleep."""
+        self.calls = [time.monotonic() + s for s in (4, 12, 25, 45, 90)]
+
+    def call_headsets(self, devices):
+        if self.calls and time.monotonic() > self.calls[0] and not self.pairing and not self.until:
+            self.calls.pop(0)
+            for p, d in devices.items():
+                if d.get("Paired") and not d.get("Connected") and kind(d) == "headset":
+                    self.later(p, "Connect", lambda e, name=d["Alias"]: print("call:", name, e or "connected", flush=True), 30)
+
+    def may_wake(self, path, devices):
+        """A paired mouse or keyboard may wake the PC; without one Bluetooth sleeps along."""
+        want = "enabled" if any(d.get("Paired") and kind(d) in ("mouse", "keyboard") for d in devices.values()) else "disabled"
+        if (path, want) != self.wake:
+            self.wake = path, want
+            usb = os.path.realpath(f"/sys/class/bluetooth/{os.path.basename(path)}/device/..")
+            try:
+                with open(usb + "/power/wakeup", "w") as f:
+                    f.write(want)
+            except OSError:
+                pass  # a card that cannot
+
+    def show(self, what):
+        if what != self.shown:
+            self.shown = what
+            with open(RUN + ".bluetooth.tmp", "w") as f:
+                json.dump(what, f)
+            os.replace(RUN + ".bluetooth.tmp", RUN + "bluetooth.json")
+
+    def save(self):
+        now = paired_files()
+        if now != self.sent and time.monotonic() > self.retry:
+            try:
+                call(now)
+                self.sent = now
+                print("openHAB keeps", sum(n.endswith("info") for n in now), "device(s)", flush=True)
+            except (OSError, ValueError) as e:
+                self.retry = time.monotonic() + 15
+                print("openHAB:", e, flush=True)
+
+    def tick(self):
+        try:
+            self.request()
+            busy = self.until or self.pairing or self.note and self.note["what"] == "connecting"
+            self.turn = getattr(self, "turn", 0) + 1
+            if self.turn % (2 if busy else 4):
+                return True
+            path, adapter, devices = self.look()
+            if self.until and time.monotonic() > self.until:
+                self.search(path, False)
+            if gone() - self.slept > 1:
+                self.slept = gone()
+                self.plan_calls()
+            if not path:
+                self.show({"adapter": ""})
+                return True
+            if adapter.get("Pairable") and not self.pairing:  # BlueZ begins open: nobody pairs with this PC from outside
+                self.put(path, B + "Adapter1", "Pairable", GLib.Variant("b", False))
+            self.call_headsets(devices)
+            self.may_wake(path, devices)
+            line = lambda d: {"address": d["Address"], "name": d["Alias"][:40], "kind": kind(d) or ""}
+            if self.until:
+                for p, d in devices.items():
+                    if "RSSI" in d and d.get("Name") and kind(d) is not None:
+                        self.found[p] = True
+            mine = [{**line(d), "connected": d.get("Connected", False), **({"battery": d["battery"]} if d["battery"] is not None else {})} for d in devices.values() if d.get("Paired")]
+            others = [line(devices[p]) for p in self.found if p in devices and not devices[p].get("Paired")]
+            order = lambda d: (d["kind"] == "", d["name"].lower(), d["address"])
+            self.show({"adapter": MAKERS.get(adapter.get("Manufacturer"), "Bluetooth"), "on": adapter.get("Powered", False), "searching": bool(self.until),
+                       "devices": sorted(mine, key=order)[:15], "found": sorted(others, key=order)[:15], **({"note": self.note} if self.note else {})})
+            self.save()
+        except GLib.Error as e:
+            if "ServiceUnknown" not in e.message and "NameHasNoOwner" not in e.message:
+                print("bluetooth:", e.message, flush=True)
+        return True
+
+
+def main():
+    while True:
+        try:
+            saved = call()
+            break
+        except (OSError, ValueError, KeyError) as e:
+            print("openHAB:", e, flush=True)
+            time.sleep(5)
+    if not glob.glob(STORE + "*/*/info"):  # otherwise only this program starts again
+        restore(saved)
+    for block in glob.glob("/sys/class/rfkill/rfkill*"):
+        if one(block + "/type").strip() == "bluetooth":
+            try:
+                with open(block + "/soft", "w") as f:
+                    f.write("0")
+            except OSError:
+                pass
+    subprocess.run(["modprobe", "-a", "bluetooth", "uhid"], check=False)  # without a card too: one may be plugged in later
+    subprocess.run(["systemctl", "--no-block", "start", "bluetooth.service"], check=False)
+    keep = Bluetooth(saved)
+    keep.show({"adapter": ""})
+    GLib.MainLoop().run()
+
+
+if __name__ == "__main__":
+    main()

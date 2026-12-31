@@ -83,7 +83,7 @@ public class ThinClientResource implements RESTResource {
     private static final Set<String> SERVER_KEYS = Set.of("officeAddress", "answerUnknown", "unknownWait",
             "leaveAlone", "windowsPcs");
     private static final Set<String> ACTIONS = Set.of("wake", "reboot", "shutdown", "reconnect", "disconnect",
-            "message", "numbers", "sleeptest");
+            "message", "numbers", "sleeptest", "bluetooth");
 
     private final Logger logger = LoggerFactory.getLogger(ThinClientResource.class);
     private final Gson gson = new Gson();
@@ -352,6 +352,7 @@ public class ThinClientResource implements RESTResource {
         }
         removeItems(t);
         things.remove(t.getUID());
+        service.forgetPairings(ThinClientConstants.mac(String.valueOf(t.getConfiguration().get("mac"))));
         logger.info("Thin client {} deleted by {}", t.getLabel(), name(who));
         return ok(Map.of("deleted", true));
     }
@@ -373,6 +374,8 @@ public class ThinClientResource implements RESTResource {
             h.act(what, o.has("text") ? o.get("text").getAsString() : "");
             logger.info("Thin client {}: {} by {}", h.getThing().getLabel(), what, name(who));
             return ok(Map.of("done", true));
+        } catch (IllegalArgumentException e) {
+            return bad("bad-input");
         } catch (IOException e) {
             return failed(e);
         }

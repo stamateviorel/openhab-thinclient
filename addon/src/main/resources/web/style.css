@@ -109,14 +109,19 @@ tr.good td,li.good{background:var(--tint-good)}tr.done td,li.done{background:var
 .subject{flex:none;display:flex;align-items:center;gap:10px;padding:14px 16px 8px;background:var(--panel)}
 .subject .name{font-size:17px;font-weight:600;overflow-wrap:anywhere}
 .subject .state{margin-left:auto;display:flex;align-items:center;white-space:nowrap}
-.prop-tabs{flex:none;display:flex;gap:4px;padding:0 10px;background:var(--panel);border-bottom:1px solid var(--line)}
-.prop-tab{min-height:34px;border:0;border-bottom:2px solid transparent;border-radius:var(--round) var(--round) 0 0;background:none;color:var(--muted);padding:2px 10px}
+.prop-tabs{flex:none;display:flex;padding:0 9px;overflow-x:auto;scrollbar-width:none;background:var(--panel);border-bottom:1px solid var(--line)}
+.prop-tab{min-height:34px;border:0;border-bottom:2px solid transparent;border-radius:var(--round) var(--round) 0 0;background:none;color:var(--muted);padding:2px 7px;flex:none;font-size:13px}
 .prop-tab.current{border-bottom-color:var(--accent);color:var(--text);font-weight:600}
 .side-body,#side form{flex:1;min-height:0;overflow:auto;padding:6px 16px 16px}
 .warn{margin:10px 0 0;padding:9px 12px;border-radius:var(--round);background:var(--warn-back);color:var(--warn-text)}
 .warn p{margin-bottom:6px}
 .props{display:grid;grid-template-columns:minmax(7em,max-content) 1fr;gap:6px 14px;margin:0}
 .props dt{color:var(--muted)}.props dd{margin:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.devices{list-style:none;margin:6px 0 14px;padding:0}
+.devices li{display:flex;align-items:center;gap:8px;min-height:46px;padding:4px 0;border-bottom:1px solid var(--grid)}
+.devices .what{flex:1;min-width:0;overflow-wrap:anywhere}.devices small{display:block;color:var(--muted);font-size:12px}.devices button{flex:none}
+.bluetooth .foot{align-items:center;margin:10px 0}.bluetooth .note{margin:0 0 6px;padding:8px 12px;border-radius:var(--round);background:var(--tint-done)}
+.searching{color:var(--muted)}
 .meter{display:flex;align-items:center;gap:8px}
 .track{flex:1;max-width:160px;height:6px;border-radius:3px;background:var(--grid);overflow:hidden}
 .track i{display:block;height:100%;background:var(--accent)}.track i.high{background:var(--bad)}

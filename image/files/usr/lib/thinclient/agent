@@ -98,6 +98,13 @@ def state():
         return {"state": "ready", "detail": "", "screens": "", "windows": ""}
 
 
+def bluetooth():
+    try:
+        return json.loads(one(RUN + "bluetooth.json"))
+    except ValueError:
+        return {}
+
+
 def cards():
     """The wired network cards."""
     return [p.split("/")[4] for p in glob.glob("/sys/class/net/*/device") if one(os.path.dirname(p) + "/type") == "1"]
@@ -200,7 +207,7 @@ def main():
                 tool("rtcwake", "-m", "disable")
                 print("sleep test:", tried, flush=True)
             last = None
-        now = state()
+        now = {**state(), "bluetooth": bluetooth()}
         if have is None or now != last or time.monotonic() - sent >= EVERY:
             try:
                 if have is None:

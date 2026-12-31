@@ -3,6 +3,7 @@ systemd-resolved openssh-server python3-minimal ca-certificates wget
 xserver-xorg-core xserver-xorg-input-libinput xinit openbox x11-xserver-utils x11-utils x11-xkb-utils xkb-data
 freerdp3-x11 python3-gi gir1.2-gtk-3.0 libxss1 fonts-inter adwaita-icon-theme fonts-dejavu-core pcscd libccid plymouth
 pipewire pipewire-pulse pipewire-alsa wireplumber alsa-ucm-conf firmware-sof-signed firmware-intel-sound firmware-cirrus
+bluez libspa-0.2-bluetooth firmware-iwlwifi firmware-atheros firmware-mediatek
 firmware-intel-graphics firmware-amd-graphics firmware-nvidia-graphics intel-media-va-driver va-driver-all libgl1-mesa-dri
 firmware-realtek firmware-bnx2 firmware-bnx2x firmware-misc-nonfree firmware-linux-free intel-microcode amd64-microcode
 tigervnc-scraping-server ntfs-3g exfatprogs dosfstools shim-signed ethtool procps less nano zstd

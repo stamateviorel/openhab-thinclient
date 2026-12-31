@@ -285,7 +285,7 @@ function side() {
   const box = $("#side"), c = picked(), u = found(), adding = !c && (u || ui.pick === "new");
   box.hidden = $("#side-split").hidden = !data.server.exists;
   if (ui.dirty) return; // never under someone's hands
-  const key = JSON.stringify(adding ? ["add", ui.pick] : !c ? ["none"] : ui.tab === "settings" ? ["settings", c.id, c.label, c.config, c.editable] : ui.tab === "screens" ? ["screens", c.id, c.label, c.config, c.editable, live(c), c.report && c.report.monitors] : [ui.tab, c, ui.tab === "history" ? data.events : 0]);
+  const key = JSON.stringify(adding ? ["add", ui.pick] : !c ? ["none"] : ui.tab === "settings" ? ["settings", c.id, c.label, c.config, c.editable] : ui.tab === "screens" ? ["screens", c.id, c.label, c.config, c.editable, live(c), c.report && c.report.monitors] : ui.tab === "bluetooth" ? ["bluetooth", c.id, c.label, live(c), c.report && c.report.bluetooth] : [ui.tab, c, ui.tab === "history" ? data.events : 0]);
   if (key === sideDrawn) return;
   sideDrawn = key;
   if (adding) return box.replaceChildren(el("div.subject", null, el("span.name", null, w("f_new"))), ...clientForm(null, u));
@@ -296,8 +296,8 @@ function side() {
     return b;
   };
   box.replaceChildren(el("div.subject", null, el("span.name", null, c.label), el("span.state", null, dot(c), w("st_" + c.state))),
-    el("div.prop-tabs", null, tab("status", "t_status"), tab("screens", "t_screens"), tab("settings", "settings"), tab("history", "t_history")),
-    ...(ui.tab === "settings" ? clientForm(c) : ui.tab === "screens" ? screensOf(c) : ui.tab === "history" ? [eventsOf(c)] : [statusOf(c)]));
+    el("div.prop-tabs", null, tab("status", "t_status"), tab("screens", "t_screens"), tab("bluetooth", "t_bluetooth"), tab("settings", "settings"), tab("history", "t_history")),
+    ...(ui.tab === "settings" ? clientForm(c) : ui.tab === "screens" ? screensOf(c) : ui.tab === "bluetooth" ? bluetoothOf(c) : ui.tab === "history" ? [eventsOf(c)] : [statusOf(c)]));
   box.scrollTop = 0;
 }
 function statusOf(c) {
@@ -314,7 +314,7 @@ function statusOf(c) {
     wrong(c) ? el("p.warn.problem", null, wrong(c)) : null,
     el("h3", null, w("windowsPc")), el("dl.props", null, nowOn(c) && nowOn(c) !== nameOf(c) && nowOn(c) !== c.config.rdpHost ? fact("nowOn", nowOn(c)) : [], fact("f_label", nameOf(c)), fact("address", c.config.rdpHost), fact("f_user", c.config.user), up && r.screens ? fact("screens", String(r.screens)) : []),
     el("h3", null, "Thin client"), el("dl.props", null, fact("address", c.ip), fact("mac", c.config.mac), fact("model", r.model ? String(r.model) : ""), fact("since", since(c) ? time(since(c)) : ""), fact("version", up && r.image ? String(r.image) : "")),
-    r.hw ? [el("h3", null, w("h_title")), el("dl.props", null, fact("h_net", netOf(r.hw)), fact("h_test", testOf(c)), fact("h_graphics", String(r.hw.graphics || "")), fact("h_sound", String(r.hw.sound || w("h_no"))), fact("h_camera", String(r.hw.camera || w("h_no"))), fact("h_reader", w(r.hw.reader ? "h_yes" : "h_no")), fact("h_bios", String(r.hw.bios || ""))),
+    r.hw ? [el("h3", null, w("h_title")), el("dl.props", null, fact("h_net", netOf(r.hw)), fact("h_test", testOf(c)), fact("h_graphics", String(r.hw.graphics || "")), fact("h_sound", String(r.hw.sound || w("h_no"))), fact("h_camera", String(r.hw.camera || w("h_no"))), fact("h_reader", w(r.hw.reader ? "h_yes" : "h_no")), r.bluetooth ? fact("t_bluetooth", r.bluetooth.adapter || w("h_no")) : [], fact("h_bios", String(r.hw.bios || ""))),
       up ? el("button.apart", { type: "button", onclick: () => sure(w("q_sleeptest", c.label), w("sleeptestText"), w("sleeptest"), () => act(c, "sleeptest")) }, w("sleeptest")) : null] : null,
     up && Number.isFinite(r.load) ? [el("h3", null, w("load")), el("dl.props", null, bar("processor", r.load, " %", 100), bar("memory", r.memory, " %", 100), bar("temperature", r.temperature, " °C", 100))] : null);
 }
