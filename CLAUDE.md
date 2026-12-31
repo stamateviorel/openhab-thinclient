@@ -58,5 +58,8 @@ What it is and how to use, build and install it: `README.md`. Rules that must no
 - **`boot_test.sh` uses software emulation, never KVM**: a 7.3 kernel under nested KVM crashed the whole test machine. It
   is slow: leave half a second between keys. FreeRDP's own server, the stand-in for Windows, keeps the microphone open: switch
   *microphone* off in the PC's settings there, or the screens never go off.
+- **In that virtual PC a turned or enlarged screen stays as it was** (31/12/2026: the login window was there, the picture did not show it). A known fault
+  of Xorg's modesetting driver with graphics cards that must be told about every change (xserver merge request 684); ordinary screens are fine there.
+  Judge those by `xwininfo`, or on a real PC. Real Intel and AMD cards show their memory directly.
 - No screenshots and no recordings of screens: left out on purpose. Watching is live only, and visible for whoever sits there.
 - **No real names, addresses or MAC addresses in this repository**: your own PCs go in `install/start.json`, which git ignores.
