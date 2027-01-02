@@ -109,6 +109,10 @@ rep(state="asleep")
 check("screens and hardware stay visible while it sleeps", me()["report"]["monitors"] == [{"n": 1, "id": "DP-1"}] and me()["report"]["hw"] == {"net": "e1000e +"}, me()["report"])
 check("asleep is no fault for rules that watch the Things", me()["status"] == "ONLINE"); check("asleep", me()["state"] == "asleep" and until(lambda: state("ThinClient_Test_Een_Power") == "OFF" or state("ThinClient_Test_Een_State") == "asleep"))
 time.sleep(45); check("still asleep after a silence", me()["state"] == "asleep")
+thing = "/rest/things/thinclient:client:server:" + me()["id"].split(":")[-1]
+for on in ("false", "true"):  # a new handler, as after a restart of openHAB
+    until(lambda: http("PUT", thing + "/enable", on == "true", A)[0] == 200); time.sleep(3)
+time.sleep(25); check("still asleep with a new handler, as after a restart of openHAB", me()["state"] == "asleep" and me()["status"] == "ONLINE", me())
 rep(); check("awake again", me()["state"] == "login" and me()["status"] == "ONLINE" and [e["event"] for e in api("GET")[1]["events"][:2]] == ["AWAKE", "ASLEEP"], api("GET")[1]["events"][:3])
 check("wake", api("POST", f"/clients/{me()['id']}/action", {"action": "wake"})[0] == 200)
 check("unknown action refused", api("POST", f"/clients/{me()['id']}/action", {"action": "format"})[0] == 400)

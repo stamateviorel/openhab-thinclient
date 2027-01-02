@@ -49,6 +49,7 @@ public class ClientHandler extends BaseThingHandler {
     private static final Duration SILENT = Duration.ofSeconds(50);
     /** Loading the image over a slow line may take a while before the first report. */
     private static final Duration BOOT_LIMIT = Duration.ofMinutes(5);
+    private static final String ASLEEP = "asleep";
     private static final Gson GSON = new Gson();
 
     private final Logger logger = LoggerFactory.getLogger(ClientHandler.class);
@@ -84,6 +85,9 @@ public class ClientHandler extends BaseThingHandler {
             return;
         }
         mac = m;
+        if (getThing().getProperties().containsKey(ASLEEP)) {
+            state = "asleep"; // a sleeping PC tells nothing, so after a restart of openHAB it would count as off
+        }
         updateStatus(ThingStatus.UNKNOWN);
         watch = scheduler.scheduleWithFixedDelay(this::watch, 20, 10, TimeUnit.SECONDS);
     }
@@ -207,6 +211,9 @@ public class ClientHandler extends BaseThingHandler {
         String whyBefore = detail;
         state = now;
         detail = why;
+        if (ASLEEP.equals(now) != getThing().getProperties().containsKey(ASLEEP)) {
+            updateProperty(ASLEEP, ASLEEP.equals(now) ? "true" : null);
+        }
         updateState(ThinClientConstants.CH_STATE, new StringType(now));
         updateState(ThinClientConstants.CH_CONNECTED, OnOffType.from("connected".equals(now)));
         if (before.equals(now) && whyBefore.equals(why)) {

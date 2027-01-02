@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
+import org.openhab.core.common.registry.Registry;
 import org.openhab.core.auth.Role;
 import org.openhab.core.config.core.Configuration;
 import org.openhab.core.config.core.validation.ConfigValidationException;
@@ -91,13 +92,14 @@ public class ThinClientResource implements RESTResource {
     private final ThingRegistry things;
     private final ManagedThingProvider managed;
     private final ItemRegistry items;
-    private final ItemChannelLinkRegistry links;
+    // a class in openHAB 5.3, an interface in 5.4: called as what both are, so one add-on fits both
+    private final Registry<ItemChannelLink, String> links;
     private final ItemFactory factory;
 
     @Activate
     public ThinClientResource(@Reference ThinClientService service, @Reference ThingRegistry things,
             @Reference ManagedThingProvider managed, @Reference ItemRegistry items,
-            @Reference ItemChannelLinkRegistry links,
+            @Reference(service = ItemChannelLinkRegistry.class) Registry<ItemChannelLink, String> links,
             @Reference(target = "(component.name=org.openhab.core.library.CoreItemFactory)") ItemFactory factory) {
         this.service = service;
         this.things = things;
